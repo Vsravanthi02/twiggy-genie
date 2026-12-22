@@ -18,3 +18,10 @@ def get_database_url() -> str:
     if url.startswith("postgresql://"):
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
     return url
+
+def get_confirmation_ttl_minutes() -> int:
+    """Lifetime of an order-preview confirmation. Default 10 minutes; override with CONFIRMATION_TTL_MINUTES.
+
+    Only the setting exists so far; generation and expiry checks arrive with the checkout service.
+    """
+    return int(os.environ.get("CONFIRMATION_TTL_MINUTES", "10"))
