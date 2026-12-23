@@ -190,3 +190,7 @@ Checkout was exercised at the service level for the eight confirm-before-order i
 4. SSE for streaming (one-directional, simple).
 5. Alembic migrations for schema; seed script loads dataset with original IDs.
 6. Deployment: Vercel (frontend) and Render (backend); to be verified.
+
+## AI assistance disclosure
+
+This project was built with AI assistance: Claude Code (Claude Sonnet 5.5) generated much of the code, tests and documentation under the author's direction, phase by phase, with the author approving each phase before it was committed. The per-phase record is the "AI usage log" in `README.md`. Early commits carry a `Co-Authored-By` trailer; from 2026-12-24 the author's Claude Code project setting (`.claude/settings.json`) suppresses automatic trailers and footers in commit and PR text. That setting changes commit wording only, not this disclosure.
