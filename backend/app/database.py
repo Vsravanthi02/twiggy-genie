@@ -27,6 +27,10 @@ def _default_session_factory() -> sessionmaker:
     return make_session_factory(make_engine())
 
 
+def get_session_factory() -> sessionmaker:
+    return _default_session_factory()
+
+
 def get_db() -> Iterator[Session]:
     """FastAPI dependency: one session per request, always closed (uncommitted work is rolled back)."""
     with _default_session_factory()() as session:

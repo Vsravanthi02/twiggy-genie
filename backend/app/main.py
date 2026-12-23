@@ -1,8 +1,9 @@
-"""FastAPI application entry point: app creation, router registration and error handling.
+"""FastAPI application entry point: app creation, router registration, error handling and the order simulator.
 
 The /mcp mount is not implemented yet. No CORS middleware is configured (none existed); it will be added
 with an explicit frontend origin when the frontend phase needs it.
 """
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -10,21 +11,40 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.api import auth as auth_api
+from app.api import cart as cart_api
 from app.api import eval as eval_api
-from app.config import validate_auth_config
+from app.api import orders as orders_api
+from app.api import restaurants as restaurants_api
+from app.config import get_simulator_enabled, validate_auth_config
+from app.database import get_session_factory
+from app.services.errors import CommerceError, http_status_for
 from app.services.user_service import DuplicateEmailError, ProfileValidationError
+from app.simulator.order_simulator import run_simulator
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(app: FastAPI):
     validate_auth_config()  # refuse to start with a missing or weak JWT secret
-    yield
+    stop = asyncio.Event()
+    task = None
+    if get_simulator_enabled():  # SIMULATOR_ENABLED=false turns the background worker off (tests do this)
+        factory = getattr(app.state, 'session_factory', None) or get_session_factory()
+        task = asyncio.create_task(run_simulator(factory, stop))
+    try:
+        yield
+    finally:
+        stop.set()  # clean shutdown: the loop wakes immediately and finishes its current tick
+        if task is not None:
+            await task
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Twiggy Genie API", lifespan=lifespan)
     app.include_router(auth_api.router)
     app.include_router(eval_api.router)
+    app.include_router(restaurants_api.router)
+    app.include_router(cart_api.router)
+    app.include_router(orders_api.router)
 
     @app.get("/health", tags=["meta"])
     def health() -> dict:
@@ -45,6 +65,10 @@ def create_app() -> FastAPI:
     @app.exception_handler(DuplicateEmailError)
     async def duplicate_email(_: Request, __: DuplicateEmailError) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": "An account with this email already exists."})
+
+    @app.exception_handler(CommerceError)
+    async def commerce_error(_: Request, exc: CommerceError) -> JSONResponse:
+        return JSONResponse(status_code=http_status_for(exc.code), content={"detail": exc.as_dict()})
 
     return app
 

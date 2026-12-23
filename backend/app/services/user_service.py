@@ -113,14 +113,15 @@ def authenticate_user(db: Session, email: str, password: str) -> User | None:
 def update_profile(db: Session, user: User, data: ProfileUpdateRequest) -> User:
     """Apply a partial update to `user` (the authenticated user, never a caller-chosen one).
 
-    Lock order matches the future checkout design: the user's cart first, then the user row.
+    Lock order matches commerce and the future checkout: the user row first, then the cart row. Locking the user
+    first also serialises against a concurrent first-time cart creation for the same user.
     If anything actually changes and a cart exists, the cart version is bumped in the SAME transaction,
     so any earlier order preview/confirmation for that cart becomes stale. No-op updates change nothing.
     Order placement must still independently revalidate the profile at checkout time.
     """
     try:
+        db.refresh(user, with_for_update=True)  # lock order everywhere: user row first, then cart row
         cart = db.scalar(select(Cart).where(Cart.user_id == user.id).with_for_update())
-        db.refresh(user, with_for_update=True)
         changes = _compute_changes(db, user, data)
         for field, value in changes.items():
             setattr(user, field, value)

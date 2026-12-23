@@ -23,6 +23,11 @@ os.environ.update({
     "JWT_AUDIENCE": "twiggy-genie-api",
     "ACCESS_TOKEN_EXPIRE_MINUTES": "1440",
     "EVAL_TOKEN_EXPIRE_MINUTES": "1440",
+    # Commerce: fixed, known values so tests never depend on a developer's .env. The simulator is OFF in tests;
+    # they advance orders explicitly with process_tick().
+    "SIMULATOR_ENABLED": "false",
+    "DELIVERY_SPEED_KMH": "20",
+    "MAX_CART_ITEM_QUANTITY": "50",
 })
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -149,3 +154,93 @@ def read(city_engine):
             return fn(s)
 
     return _read
+
+
+# ---- commerce fixtures (Phase 3) ------------------------------------------------------------------------
+@pytest.fixture(scope="session")
+def shop_template(tmp_path_factory):
+    """One migrated SQLite database seeded with the full dataset, built once per test session."""
+    from app.services.seed import load_dataset, seed
+
+    folder = tmp_path_factory.mktemp("shop_template")
+    url = f"sqlite:///{(folder / 'template.db').as_posix()}"
+    migrate(url)
+    engine = make_test_engine(url)
+    seed(engine, *load_dataset())
+    engine.dispose()
+    return folder / "template.db"
+
+
+@pytest.fixture()
+def shop_engine(shop_template, tmp_path):
+    """A private copy of the seeded database for one test (fast, and tests can't affect each other)."""
+    import shutil
+
+    path = tmp_path / "shop.db"
+    shutil.copyfile(shop_template, path)
+    engine = make_test_engine(f"sqlite:///{path.as_posix()}")
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture()
+def shop_client(shop_engine):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database import get_db
+    from app.main import create_app
+
+    factory = sessionmaker(bind=shop_engine, expire_on_commit=False)
+
+    def override_get_db():
+        with factory() as s:
+            yield s
+
+    app = create_app()
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.fixture()
+def shop_read(shop_engine):
+    def _read(fn):
+        with Session(shop_engine) as s:
+            return fn(s)
+
+    return _read
+
+
+@pytest.fixture()
+def shop_user(shop_engine):
+    """Factory for users with a signed token and NO password hashing (auth is not what these tests exercise)."""
+    from datetime import timedelta
+    from decimal import Decimal
+
+    from app.auth.tokens import create_access_token
+    from app.models import User
+
+    counter = {"n": 0}
+
+    class ShopUser:
+        def __init__(self, id_, headers):
+            self.id, self.headers = id_, headers
+
+    def make(city="Bengaluru", diet="nonveg", allergens=(), budget=None, lat=None, lng=None):
+        counter["n"] += 1
+        with Session(shop_engine) as s, s.begin():
+            user = User(
+                email=f"shopper{counter['n']}@example.com", password_hash=None, is_eval=True, city=city, diet=diet,
+                allergens=list(allergens), default_budget=None if budget is None else Decimal(str(budget)), lat=lat, lng=lng,
+            )
+            s.add(user)
+            s.flush()
+            user_id = user.id
+        token = create_access_token(user_id, timedelta(minutes=30))
+        return ShopUser(user_id, {"Authorization": f"Bearer {token}"})
+
+    return make

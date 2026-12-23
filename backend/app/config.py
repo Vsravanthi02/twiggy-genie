@@ -1,4 +1,5 @@
 """Application settings read from the environment (and the root .env file for local development)."""
+import math
 import os
 from pathlib import Path
 
@@ -93,3 +94,45 @@ def validate_auth_config() -> None:
     get_jwt_algorithm()
     get_access_token_expire_minutes()
     get_eval_token_expire_minutes()
+
+
+# ---- commerce and simulator settings ------------------------------------------------------------------
+def _positive_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise RuntimeError(f"{name} must be a number.") from None
+    if not math.isfinite(value) or value <= 0:
+        raise RuntimeError(f"{name} must be greater than zero.")
+    return value
+
+
+def get_delivery_speed_kmh() -> float:
+    """Average delivery speed used for travel-time estimates. A simulation assumption, not a measured value."""
+    return _positive_float("DELIVERY_SPEED_KMH", 20.0)
+
+
+def get_max_cart_item_quantity() -> int:
+    """Per-dish quantity cap (abuse guard). The competition's ten-biryani order fits comfortably."""
+    return _positive_int("MAX_CART_ITEM_QUANTITY", 50)
+
+
+def get_simulator_enabled() -> bool:
+    return os.environ.get("SIMULATOR_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
+
+def get_simulator_poll_interval_seconds() -> float:
+    return _positive_float("SIMULATOR_POLL_INTERVAL_SECONDS", 2.0)
+
+
+def get_simulator_step_seconds() -> dict[str, float]:
+    """Seconds an order stays in each status before the simulator advances it (accelerated demo timings)."""
+    return {
+        "PLACED": _positive_float("SIMULATOR_PLACED_SECONDS", 5.0),
+        "ACCEPTED": _positive_float("SIMULATOR_ACCEPTED_SECONDS", 10.0),
+        "PREPARING": _positive_float("SIMULATOR_PREPARING_SECONDS", 20.0),
+        "OUT_FOR_DELIVERY": _positive_float("SIMULATOR_OUT_FOR_DELIVERY_SECONDS", 20.0),
+    }

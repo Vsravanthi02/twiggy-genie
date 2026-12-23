@@ -57,9 +57,12 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 | Authentication: registration, login, Argon2id passwords, JWT bearer auth, `/api/auth/me`, profile updates | Done (Phase 2); tested on SQLite, not deployed |
 | Mandatory `POST /api/eval/token` (fresh passwordless evaluation user per call) | Done (Phase 2); tested on SQLite, not deployed |
 | Shared allergen normalisation (validates and stores preferences only) | Done (Phase 2) |
-| Automated tests (425, pytest, throwaway SQLite only) | 425 passed (92 from Phases 1 to 1.1B, 333 added in Phase 2) |
-| PostgreSQL integration tests (locking, concurrency, numeric precision) | Planned, not started |
-| Commerce API (search, menus, carts, orders) | Not started |
+| Restaurant search and menus with deterministic diet/allergen rules and ETA | Done (Phase 3); tested on SQLite |
+| Cart (add, update, remove, clear, replace), live pricing, budget and high-value flag, versioning | Done (Phase 3); tested on SQLite |
+| Order history, tracking, cancellation; background order lifecycle simulator | Done (Phase 3); tested with fixture orders on SQLite. There is no way to create orders yet |
+| Automated tests (pytest) | 719 passed, 0 skipped (704 on SQLite, 15 on a real local PostgreSQL 18); 425 from earlier phases, 294 added in Phase 3 |
+| PostgreSQL integration tests (locking, concurrency, rollback, exact money, timezones, simulator races) | Done: 15 pass on a disposable local PostgreSQL database, stable over repeated runs. See "PostgreSQL integration tests" below |
+| Order preview, confirmations, secure placement, high-value approval | Not started (Phase 4) |
 | MCP server and 8 tools | Not started |
 | Guardrails | Not started |
 | Agent loop and SSE streaming | Not started |
@@ -70,13 +73,13 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 
 ### Implemented vs not implemented
 
-**Implemented:** the database schema (eight application tables, of which only `restaurants` and `dishes` hold data), Alembic migrations `0001` and `0002`, dataset seeding, registration, password login, Argon2id hashing, JWT bearer authentication, profile retrieval and updates (with cart-version bumping), allergen normalisation of what *users say*, the evaluation-token endpoint, and tests on SQLite.
+**Implemented:** the database schema (eight application tables, of which only `restaurants` and `dishes` hold data), Alembic migrations `0001` and `0002`, dataset seeding, authentication and profiles (Phase 2), restaurant search, menus, deterministic diet and allergen checks on search, menus and cart changes, ETA estimation, the cart with live pricing and versioning, order history, tracking and cancellation, the background order simulator, and tests on SQLite.
 
-**Not implemented:** restaurant search and menus, cart endpoints and mutation services, order preview/placement/tracking/cancellation, confirmation generation and consumption, dish-level diet and allergen enforcement (preferences are only stored and validated), guardrails, high-value approval, the order simulator, the `/mcp` server and its 8 tools, the Genie agent, the frontend, PostgreSQL concurrency validation and evaluations. Database persistence alone does not guarantee single-use confirmations under concurrent checkout; that needs the future checkout service and PostgreSQL integration tests.
+**Not implemented:** order preview, confirmation issuing and consumption, order placement (there is deliberately no way to create an order through the API), high-value approval, the full guardrail system, the `/mcp` server and its 8 tools, the Genie agent, conversational memory, the frontend, SSE/WebSocket tracking, evaluations, and PostgreSQL tests for the checkout and confirmation-consumption transaction (cart and order concurrency is tested on PostgreSQL; checkout does not exist yet). Database persistence alone does not guarantee single-use confirmations under concurrent checkout; that needs the Phase 4 checkout service and its own PostgreSQL tests.
 
 ## Setup
 
-The authentication API runs; the commerce API, MCP server, agent and frontend are **not implemented** yet.
+The authentication and commerce APIs run; checkout, the MCP server, agent and frontend are **not implemented** yet. Optional non-secret settings (delivery speed, cart quantity cap, simulator timings) are listed in `.env.example`; set `SIMULATOR_ENABLED=false` to turn the background order simulator off.
 
 ```powershell
 python -m venv .venv
@@ -133,13 +136,56 @@ curl -X POST http://127.0.0.1:8000/api/eval/token -H "Content-Type: application/
 
 Evaluation users are passwordless (`is_eval = true`, no address or coordinates) and every call creates a new one. They can use the same bearer token everywhere regular users can, and cannot log in with a password. Dietary and allergen preferences are validated and stored only; they are **not yet enforced against dishes**. See ARCHITECTURE.md for the design, security assumptions and the abuse considerations for the public evaluation endpoint.
 
+### Commerce API (Phase 3)
+
+All endpoints need `Authorization: Bearer <token>` (a regular or evaluation token). The user's STORED diet and allergens are always applied; request filters can only narrow them. Errors have the shape `{"detail": {"code": "...", "message": "...", "details": {...}}}` (for example `DIET_VIOLATION`, `ALLERGEN_VIOLATION`, `RESTAURANT_MISMATCH`, `CITY_MISMATCH`, `RESTAURANT_CLOSED`, `INVALID_QUANTITY`, `CART_ITEM_NOT_FOUND`, `ORDER_NOT_FOUND`, `ORDER_NOT_CANCELLABLE`).
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/restaurants` | Search. Filters: `q` (name), `dish` (dish name words), `city`, `cuisine`, `min_rating`, `max_dish_price` (rupees), `max_price_band` (1-4), `diet`, `exclude_allergens`, `max_eta_minutes`, `include_closed`, `sort` (rating, eta, price, name), `limit`, `offset` |
+| `GET /api/restaurants/{id}/menu` | Menu. Filters: `q`, `max_price`, `min_rating`, `min_spice`, `max_spice`, `diet`, `jain_only`, `exclude_allergens`, `include_incompatible`, `sort`, `limit`, `offset` |
+| `GET /api/cart` | View the cart (never creates one) |
+| `POST /api/cart/items` | `{"dish_id": "D0001", "quantity": 2}` adds or increases |
+| `PATCH /api/cart/items/{dish_id}` | `{"quantity": 3}` sets the absolute quantity (zero is rejected; use DELETE) |
+| `DELETE /api/cart/items/{dish_id}` | Remove one item |
+| `DELETE /api/cart` | Clear the cart |
+| `POST /api/cart/replace-item` | `{"old_dish_id", "new_dish_id", "quantity"?}` atomic swap within the same restaurant |
+| `GET /api/orders`, `GET /api/orders/{id}` | History (newest first) and tracking, from stored snapshots |
+| `POST /api/orders/{id}/cancel` | Cancel (PLACED or ACCEPTED only; repeating is idempotent) |
+
+```bash
+curl "http://127.0.0.1:8000/api/restaurants?max_dish_price=300&max_eta_minutes=45" -H "Authorization: Bearer <token>"
+curl -X POST http://127.0.0.1:8000/api/cart/items -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" -d '{"dish_id": "D0001", "quantity": 2}'
+```
+
+Search only returns a restaurant if at least one of its dishes passes every dish-level rule. Restaurant descriptions (some contain prompt injections) are never read or returned by the API. Diet and allergen checks use only structured dataset fields and reflect what the dataset *declares*; they are not a real-world guarantee about cross-contamination. There are no delivery fees, taxes or discounts: a cart total is the sum of current dish prices. Details, assumptions and the locking design are in ARCHITECTURE.md.
+
+### PostgreSQL integration tests
+
+Concurrency, row locking, rollback, exact `NUMERIC` and timezone behaviour can only be shown on PostgreSQL, so 15 tests (`pytest -m pg`) run against a **disposable local PostgreSQL 18 database**. They are skipped (and reported as skipped, never as passed) when `TEST_DATABASE_URL` is not set.
+
+**Results:** 15 passed, stable across 6 consecutive runs. They cover: eight concurrent first additions creating exactly one cart with no lost updates, concurrent additions of different dishes, concurrent quantity updates, commerce and profile operations waiting on the user-row lock, no deadlock between profile updates and cart additions, rollback that releases its locks, cancellation racing the simulator, several simulator workers performing each transition exactly once, exact decimal money, timezone-aware timestamps, and CHECK, UNIQUE and foreign-key enforcement. Deliberately breaking the version bump, the simulator's conditional update or the lock order makes these tests fail; removing the user-row lock makes three fail.
+
+**One-time setup** (you run it; it asks for the PostgreSQL administrator password with hidden input and never prints any password):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_pg_test_db.ps1
+```
+
+It creates a non-superuser role `twiggy_test` with a random password, the database `twiggy_genie_test` owned by that role, the disposable marker comment `twiggy-genie disposable test database`, and appends `TEST_DATABASE_URL` to the ignored `.env`. It stops without changing anything if any of those already exist. Then run `python -m pytest -m pg -rs` from `backend/`.
+
+**Safety:** the tests refuse to run unless the host is local, the database is named exactly `twiggy_genie_test`, it carries the marker, and it is not the production `DATABASE_URL`; only then do they drop and recreate that database's `public` schema, apply the Alembic migrations and seed the dataset. They never read `DATABASE_URL` and cannot reach Neon. Note that by PostgreSQL default the `twiggy_test` role may *connect* to other databases on the same server; the tests never do.
+
+**What these tests do not prove:** the cart-row lock alone is not exercised in isolation (the user-row lock already serialises every cart operation, so the cart lock is defence in depth today); the cancel-versus-simulator outcome is the same either way, so cancellation additionally uses a conditional write that has its own deterministic test; and checkout, which will lock confirmations, does not exist yet.
+
 ### Migrations
 
 `alembic upgrade head` applies `0001` then `0002`. Review the SQL first without connecting: `alembic upgrade 0001:0002 --sql`. `0002` refuses to run if `users` or `orders` already contain rows (it adds mandatory columns with no invented defaults). The Neon connection string is a *pooled* endpoint; migration `0002` ran through it without problems. See ARCHITECTURE.md for the full schema, ER diagram and design decisions.
 
 ### Testing and its limits
 
-Last run: **425 passed** in about 70 seconds (`python -m pytest` in `backend/`): 92 from earlier phases (schema constraints, migrations, seeding, safety guards) plus 333 added in Phase 2 (45 allergen, 193 password/JWT/config/dependency/registration/login, 54 profile and cart-version, 41 evaluation-token tests; many are parametrised). A mutation spot-check confirmed the tests fail when cart bumping, stale-coordinate clearing, JWT audience checking, the algorithm allow-list or the eval-login block is removed. The only warning is a Starlette notice that its TestClient prefers a newer HTTP client package.
+Last run: **719 passed, 0 failed, 0 skipped** in about 80 seconds (`python -m pytest` in `backend/`, with `TEST_DATABASE_URL` set so the 15 PostgreSQL tests run too; without it those 15 are reported as skipped). The 704 SQLite tests are 425 from earlier phases plus 279 added in Phase 3: diet/allergen/pricing rules (63), ETA (32), restaurant search checked against a brute-force computation over the real dataset (45), menus (26), cart (52), orders (26), simulator (17) and the PostgreSQL-test safety guard (17). Commerce tests copy a pre-seeded template database and use signed tokens without password hashing, so only the authentication tests pay the Argon2 cost. Mutation spot-checks (Phase 2 and Phase 3) confirmed the tests fail when cart bumping, stale-coordinate clearing, JWT checks, the single-restaurant rule, the allergen or closed-restaurant checks, order ownership or the high-value boundary are broken. The only warning is a Starlette notice that its TestClient prefers a newer HTTP client package.
 
 Unit tests use throwaway SQLite files only. `tests/conftest.py` forces `DATABASE_URL` to SQLite and `JWT_SECRET_KEY` to a fake test value before the app loads, and refuses any non-SQLite URL, so neither Neon nor the real signing secret is reachable from the tests. Foreign keys are enabled per test connection with `PRAGMA foreign_keys=ON`. Migrations run with SQLite's default setting (tables are recreated there) and are followed by `PRAGMA foreign_key_check`.
 
@@ -162,3 +208,5 @@ There are no shared test accounts and no credentials in this repository. Create 
 | 2026-12-22 | Claude Code (Claude Sonnet 5.5) | Phase 1.1A: read-only audit of models, migration and live Neon schema against the requirements and the 40 sample intents; produced a gap report and proposed schema. No files or data changed. | Findings and open questions reviewed and answered by the author |
 | 2026-12-22 | Claude Code (Claude Sonnet 5.5) | Phase 1.1B: implemented the approved schema reconciliation: updated models, wrote migration `0002`, added 77 tests and a test-database safety guard, applied `0002` to Neon after reviewing the generated PostgreSQL SQL, verified data fidelity, updated docs. No authentication, services, MCP or frontend code was written. | To be reviewed by the author |
 | 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 2: implemented Argon2id password hashing, JWT bearer authentication, registration, login, profile endpoints, shared allergen/profile validation, and the mandatory `POST /api/eval/token`; added 333 tests, ran a mutation spot-check, and verified the API end to end against a temporary SQLite database. No schema change, no write to Neon, no commerce, MCP, agent or frontend code. | To be reviewed by the author |
+| 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 3: implemented restaurant search, menus, deterministic diet/allergen guardrails, ETA, cart services and endpoints, order history/tracking/cancellation, the order simulator, 15 PostgreSQL integration tests and 278 SQLite tests (the PostgreSQL tests could not run until the follow-up row below); changed the profile-update lock order to user-then-cart; ran mutation checks and a smoke test on a temporary SQLite database; reviewed all 40 sample intents against the services. No schema change, no write to Neon, no order-placement route. | To be reviewed by the author |
+| 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 3 PostgreSQL follow-up: wrote `scripts/setup_pg_test_db.ps1` (the author ran it; the assistant never saw any password), fixed its PostgreSQL boolean parsing, ran the 15 PostgreSQL integration tests (all pass, stable), mutation-checked them against real PostgreSQL, fixed a test-hygiene hang, made order cancellation use a conditional write with a deterministic test, and updated the docs with actual results. No write to Neon, Archiva untouched. | To be reviewed by the author |
