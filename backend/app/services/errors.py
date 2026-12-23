@@ -24,6 +24,15 @@ class ErrorCode:
     INVALID_FILTER = "INVALID_FILTER"
     CART_TOTAL_TOO_LARGE = "CART_TOTAL_TOO_LARGE"
     CITY_NOT_SUPPORTED = "CITY_NOT_SUPPORTED"
+    # Checkout (Phase 4)
+    INVALID_CONFIRMATION = "INVALID_CONFIRMATION"  # not a well-formed confirmation id
+    CONFIRMATION_NOT_FOUND = "CONFIRMATION_NOT_FOUND"  # unknown OR belonging to someone else (indistinguishable on purpose)
+    CONFIRMATION_EXPIRED = "CONFIRMATION_EXPIRED"
+    CONFIRMATION_ALREADY_USED = "CONFIRMATION_ALREADY_USED"
+    CONFIRMATION_STALE = "CONFIRMATION_STALE"  # the cart, profile or menu item changed since the preview
+    PRICE_CHANGED = "PRICE_CHANGED"
+    HIGH_VALUE_CONFIRMATION_REQUIRED = "HIGH_VALUE_CONFIRMATION_REQUIRED"
+    DELIVERY_LOCATION_INVALID = "DELIVERY_LOCATION_INVALID"
 
 
 HTTP_STATUS = {
@@ -34,6 +43,8 @@ HTTP_STATUS = {
     ErrorCode.INVALID_QUANTITY: 422,
     ErrorCode.INVALID_FILTER: 422,
     ErrorCode.CART_TOTAL_TOO_LARGE: 422,
+    ErrorCode.INVALID_CONFIRMATION: 422,
+    ErrorCode.CONFIRMATION_NOT_FOUND: 404,
     # Everything else is a conflict between the request and current state or the user's profile.
 }
 

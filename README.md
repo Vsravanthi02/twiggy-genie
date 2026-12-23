@@ -59,10 +59,10 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 | Shared allergen normalisation (validates and stores preferences only) | Done (Phase 2) |
 | Restaurant search and menus with deterministic diet/allergen rules and ETA | Done (Phase 3); tested on SQLite |
 | Cart (add, update, remove, clear, replace), live pricing, budget and high-value flag, versioning | Done (Phase 3); tested on SQLite |
-| Order history, tracking, cancellation; background order lifecycle simulator | Done (Phase 3); tested with fixture orders on SQLite. There is no way to create orders yet |
-| Automated tests (pytest) | 719 passed, 0 skipped (704 on SQLite, 15 on a real local PostgreSQL 18); 425 from earlier phases, 294 added in Phase 3 |
-| PostgreSQL integration tests (locking, concurrency, rollback, exact money, timezones, simulator races) | Done: 15 pass on a disposable local PostgreSQL database, stable over repeated runs. See "PostgreSQL integration tests" below |
-| Order preview, confirmations, secure placement, high-value approval | Not started (Phase 4) |
+| Order history, tracking, cancellation; background order lifecycle simulator | Done (Phase 3); tested with fixture orders on SQLite. Orders are created only by Phase 4 checkout (below) |
+| Automated tests (pytest) | 824 passed, 0 failed, 0 skipped (788 on SQLite, 36 on a real local PostgreSQL 18); 719 before Phase 4, 105 added in Phases 4 and 4.1 |
+| PostgreSQL integration tests (locking, concurrency, rollback, exact money, replay prevention, challenge races, simulator races) | Done: 36 pass on a disposable local PostgreSQL database (15 from Phase 3, 21 for checkout), stable over repeated runs. See "PostgreSQL integration tests" below |
+| Order preview, single-use confirmations, atomic checkout, two-confirmation challenge for orders above Rs 2,000, final diet/allergen/price re-validation | Done (Phase 4, hardened in 4.1); tested on SQLite and PostgreSQL. The human-approval trust boundary for external clients is documented below |
 | MCP server and 8 tools | Not started |
 | Guardrails | Not started |
 | Agent loop and SSE streaming | Not started |
@@ -73,13 +73,13 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 
 ### Implemented vs not implemented
 
-**Implemented:** the database schema (eight application tables, of which only `restaurants` and `dishes` hold data), Alembic migrations `0001` and `0002`, dataset seeding, authentication and profiles (Phase 2), restaurant search, menus, deterministic diet and allergen checks on search, menus and cart changes, ETA estimation, the cart with live pricing and versioning, order history, tracking and cancellation, the background order simulator, and tests on SQLite.
+**Implemented:** the database schema (eight application tables, of which only `restaurants` and `dishes` hold data), Alembic migrations `0001` and `0002`, dataset seeding, authentication and profiles, restaurant search, menus, deterministic diet and allergen checks, ETA estimation, the cart with live pricing and versioning, order history, tracking and cancellation, the background order simulator, and (Phase 4) order preview, single-use time-limited confirmations bound to the user and the exact cart version, atomic order placement, a backend-enforced two-confirmation challenge for orders above Rs 2,000 (an identical retry cannot satisfy it), and re-validation of diet, allergens, availability, delivery and prices at placement. Tested on SQLite and on a real local PostgreSQL database; the Phase 4.1 hardening of the high-value step is included.
 
-**Not implemented:** order preview, confirmation issuing and consumption, order placement (there is deliberately no way to create an order through the API), high-value approval, the full guardrail system, the `/mcp` server and its 8 tools, the Genie agent, conversational memory, the frontend, SSE/WebSocket tracking, evaluations, and PostgreSQL tests for the checkout and confirmation-consumption transaction (cart and order concurrency is tested on PostgreSQL; checkout does not exist yet). Database persistence alone does not guarantee single-use confirmations under concurrent checkout; that needs the Phase 4 checkout service and its own PostgreSQL tests.
+**Not implemented:** the `/mcp` server and its 8 tools, the Genie agent (and with it any proof that a *human* approved an order), conversational memory, the frontend, SSE/WebSocket tracking, agent-level prompt-injection testing, evaluations, deployment and rate limiting. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
 
 ## Setup
 
-The authentication and commerce APIs run; checkout, the MCP server, agent and frontend are **not implemented** yet. Optional non-secret settings (delivery speed, cart quantity cap, simulator timings) are listed in `.env.example`; set `SIMULATOR_ENABLED=false` to turn the background order simulator off.
+The authentication, commerce and checkout APIs run; the MCP server, agent and frontend are **not implemented** yet. Optional non-secret settings (delivery speed, cart quantity cap, confirmation lifetime, high-value threshold, simulator timings) are listed in `.env.example`; set `SIMULATOR_ENABLED=false` to turn the background order simulator off.
 
 ```powershell
 python -m venv .venv
@@ -161,11 +161,49 @@ curl -X POST http://127.0.0.1:8000/api/cart/items -H "Authorization: Bearer <tok
 
 Search only returns a restaurant if at least one of its dishes passes every dish-level rule. Restaurant descriptions (some contain prompt injections) are never read or returned by the API. Diet and allergen checks use only structured dataset fields and reflect what the dataset *declares*; they are not a real-world guarantee about cross-contamination. There are no delivery fees, taxes or discounts: a cart total is the sum of current dish prices. Details, assumptions and the locking design are in ARCHITECTURE.md.
 
+### Checkout API (Phase 4)
+
+The only way to create an order is **preview, then place**. There is no other route that creates one.
+
+| Endpoint | Body | Result |
+|---|---|---|
+| `POST /api/orders/preview` | none (any field is rejected) | A structured preview and a `confirmation_id`. Creates **no order** and leaves the cart and its version untouched |
+| `POST /api/orders/place` | `{"confirmation_id": "<uuid>"}` and nothing else | The created order (`PLACED`), or a structured error that changes nothing |
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/orders/preview -H "Authorization: Bearer <token>"
+# -> {"confirmation_id": "<uuid>", "expires_at": "...", "cart_version": 4, "restaurant": {...}, "items": [...],
+#     "total": "686.00", "currency": "INR", "eta": {...}, "delivery_city": "Bengaluru", "delivery_address": null,
+#     "budget": {...}, "high_value_confirmation_required": false, "status": "READY_TO_PLACE", "next_action": "...", "warnings": []}
+curl -X POST http://127.0.0.1:8000/api/orders/place -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" -d '{"confirmation_id": "<uuid from the preview>"}'
+```
+
+**What the backend enforces by itself** (never trusting a client or an LLM): the confirmation exists, belongs to the caller (someone else's id is indistinguishable from an unknown one: `CONFIRMATION_NOT_FOUND`), is unexpired (default **10 minutes**, `CONFIRMATION_TTL_MINUTES`, an implementation assumption), has not been used, and still matches the cart (id, restaurant and exact version). At placement the cart is validated again from trusted database rows: restaurant open (dataset `is_open`), delivery city, a delivery address for regular users (evaluation users are city-only and get no invented address), the stored diet and allergens (`DIET_VIOLATION`, `ALLERGEN_VIOLATION`) and current prices. The material parts of the previewed snapshot (restaurant, dishes, names, quantities, unit prices, total, delivery details, profile restrictions) must be unchanged; the ETA estimate and timestamps may change freely. Prices, totals, user ids and restaurants are never read from the request. Checkout is one transaction (order, items, confirmation consumed, cart emptied, version bumped once) with lock order user, cart, confirmation; any failure rolls everything back.
+
+**Replay:** using a confirmation twice is rejected with `CONFIRMATION_ALREADY_USED` and never creates a second order. The error carries the caller's *own* order id, so a client that lost the first response can recover it (or call `GET /api/orders/{id}`).
+
+**Cart changes invalidate confirmations:** any real cart or profile change bumps the cart version, so an older confirmation is `CONFIRMATION_STALE` even if the cart later returns to identical contents. A no-op profile update does not.
+
+**Orders above Rs 2,000 (strictly above; exactly Rs 2,000 is a normal order) need TWO different confirmations.** The preview reports `high_value_confirmation_required: true` and status `HIGH_VALUE_APPROVAL_REQUIRED`. Calling `place_order` with that confirmation (A) **never places the order**: in one transaction the server creates a fresh random second confirmation (B), bound to the same user, cart, cart version, restaurant, total and material snapshot and expiring when A does (never later), marks A superseded, and returns `HIGH_VALUE_CONFIRMATION_REQUIRED` whose `details.confirmation_id` is B (and `details.replaces_confirmation_id` is A). Repeating `place_order(A)`, in sequence or concurrently, never places anything and returns the **same** B (never a new one). Only `place_order(B)` can place the order, after all the usual validation; B is single-use, belongs to that user, and any cart or relevant profile change makes it stale. The stage and the A-to-B link are server-controlled metadata in the confirmation's JSON snapshot (no schema change, no client flag or stage is ever read). This keeps the standard one-argument `place_order(confirmation_id)` contract and adds no MCP tool. Threshold: `HIGH_VALUE_THRESHOLD_INR`, server configuration only (deployed value 2000, asserted by a test).
+
+**Trust boundary (important):** the backend enforces a distinct additional confirmation, so an automatic retry, a duplicate request or an agent that simply repeats its last call **cannot** satisfy the high-value step. It still cannot prove that a *person* approved: holding B is not consent, and an external MCP client could submit B automatically. The Genie agent (Phase 6) must wait for a genuine later user message before using B, using application-controlled conversation state; external MCP clients must present the additional confirmation to their own users. This phase does not implement or claim either.
+
+| Error code | HTTP | Meaning |
+|---|---|---|
+| `CART_EMPTY`, `RESTAURANT_CLOSED`, `CITY_MISMATCH`, `DIET_VIOLATION`, `ALLERGEN_VIOLATION`, `DELIVERY_LOCATION_INVALID` | 409 | The cart can't be ordered right now (preview and placement) |
+| `INVALID_CONFIRMATION` | 422 | Not a canonical UUID |
+| `CONFIRMATION_NOT_FOUND` | 404 | Unknown, or not yours |
+| `CONFIRMATION_EXPIRED`, `CONFIRMATION_ALREADY_USED`, `CONFIRMATION_STALE`, `PRICE_CHANGED` | 409 | Preview again (or, if used, look at the order id in the error) |
+| `HIGH_VALUE_CONFIRMATION_REQUIRED` | 409 | Over Rs 2,000: nothing was placed. Show the total to the user and, after their explicit approval, call `place_order` with the **new** `details.confirmation_id` |
+
+Restaurant descriptions (eight contain prompt injections) are never read, stored in snapshots or returned by checkout; regression tests show they cannot change prices, addresses, approvals or any decision. Agent-level injection resistance has **not** been tested yet (Phases 6 and 8). Rate limiting does not exist: preview creates one small row per call, and old unconsumed confirmations are not purged (a deployment-time rate limit and a periodic purge are still needed).
+
 ### PostgreSQL integration tests
 
 Concurrency, row locking, rollback, exact `NUMERIC` and timezone behaviour can only be shown on PostgreSQL, so 15 tests (`pytest -m pg`) run against a **disposable local PostgreSQL 18 database**. They are skipped (and reported as skipped, never as passed) when `TEST_DATABASE_URL` is not set.
 
-**Results:** 15 passed, stable across 6 consecutive runs. They cover: eight concurrent first additions creating exactly one cart with no lost updates, concurrent additions of different dishes, concurrent quantity updates, commerce and profile operations waiting on the user-row lock, no deadlock between profile updates and cart additions, rollback that releases its locks, cancellation racing the simulator, several simulator workers performing each transition exactly once, exact decimal money, timezone-aware timestamps, and CHECK, UNIQUE and foreign-key enforcement. Deliberately breaking the version bump, the simulator's conditional update or the lock order makes these tests fail; removing the user-row lock makes three fail.
+**Results:** 36 passed (15 from Phase 3 plus 21 for checkout), stable across repeated runs. Phase 3 tests cover: eight concurrent first additions creating exactly one cart with no lost updates, concurrent additions and quantity updates, operations waiting behind the user-row lock, no deadlock between profile updates and cart additions, rollback that releases its locks, cancellation racing the simulator, several simulator workers performing each transition exactly once, exact decimal money, timezone-aware timestamps, and CHECK, UNIQUE and foreign-key enforcement. Phase 4 tests cover: ten concurrent `place_order` calls with one confirmation creating exactly one order; six confirmations of one cart version creating one order; replay rejected with the original order id; checkout racing a cart change, a new allergy, a preview and a high-value challenge; placement waiting for the user-row lock; a failure after the order and consumption were written rolling everything back and releasing every lock; no deadlock between checkout, previews and profile updates; exact decimals, native UUIDs and timezone-aware expiry; the database rejecting one order linked to two confirmations; and a checkout-created order advancing through the simulator. Phase 4.1 added the hardened high-value protocol: twelve concurrent calls with the original confirmation issuing exactly one challenge and placing nothing, repeated calls never minting a second challenge, ten concurrent placements with the challenge creating exactly one order, the original never placing even while racing the challenge, issuance racing a cart change leaving no usable stale challenge, issuance and challenge placement each rolling back atomically and releasing their locks, and used challenges not replaying into a second order.
 
 **One-time setup** (you run it; it asks for the PostgreSQL administrator password with hidden input and never prints any password):
 
@@ -177,7 +215,7 @@ It creates a non-superuser role `twiggy_test` with a random password, the databa
 
 **Safety:** the tests refuse to run unless the host is local, the database is named exactly `twiggy_genie_test`, it carries the marker, and it is not the production `DATABASE_URL`; only then do they drop and recreate that database's `public` schema, apply the Alembic migrations and seed the dataset. They never read `DATABASE_URL` and cannot reach Neon. Note that by PostgreSQL default the `twiggy_test` role may *connect* to other databases on the same server; the tests never do.
 
-**What these tests do not prove:** the cart-row lock alone is not exercised in isolation (the user-row lock already serialises every cart operation, so the cart lock is defence in depth today); the cancel-versus-simulator outcome is the same either way, so cancellation additionally uses a conditional write that has its own deterministic test; and checkout, which will lock confirmations, does not exist yet.
+**What these tests do not prove:** the cart-row lock alone is not exercised in isolation, and neither is the confirmation-row lock (mutation checks showed removing either one is not detected, because the user-row lock already serialises every per-user operation: both are defence in depth today); the cancel-versus-simulator end state is the same either way, so cancellation additionally uses a conditional write with its own deterministic test; and everything ran on one local PostgreSQL 18 server, not on Neon's pooled endpoint.
 
 ### Migrations
 
@@ -185,15 +223,11 @@ It creates a non-superuser role `twiggy_test` with a random password, the databa
 
 ### Testing and its limits
 
-Last run: **719 passed, 0 failed, 0 skipped** in about 80 seconds (`python -m pytest` in `backend/`, with `TEST_DATABASE_URL` set so the 15 PostgreSQL tests run too; without it those 15 are reported as skipped). The 704 SQLite tests are 425 from earlier phases plus 279 added in Phase 3: diet/allergen/pricing rules (63), ETA (32), restaurant search checked against a brute-force computation over the real dataset (45), menus (26), cart (52), orders (26), simulator (17) and the PostgreSQL-test safety guard (17). Commerce tests copy a pre-seeded template database and use signed tokens without password hashing, so only the authentication tests pay the Argon2 cost. Mutation spot-checks (Phase 2 and Phase 3) confirmed the tests fail when cart bumping, stale-coordinate clearing, JWT checks, the single-restaurant rule, the allergen or closed-restaurant checks, order ownership or the high-value boundary are broken. The only warning is a Starlette notice that its TestClient prefers a newer HTTP client package.
+Last run: **824 passed, 0 failed, 0 skipped** in about 99 seconds (`python -m pytest` in `backend/`, with `TEST_DATABASE_URL` set so the 36 PostgreSQL tests run too; without it those are reported as skipped, never as passed). Phase 4 added 83 tests (52 checkout, 18 high-value, 13 PostgreSQL) and Phase 4.1 added 22 more (14 high-value challenge tests on SQLite, 8 on PostgreSQL), after rewriting the high-value tests that had encoded the unsafe same-id second call. Mutation checks: Phase 4 broke 17 scenarios (16 unique code sites): 16 scenarios detected, 1 survived (removing only the confirmation-row lock, which is defence in depth because the user-row lock already serialises everything). Phase 4.1 broke 15 scenarios (16 sites, one scenario touching two): 14 were detected at first and the survivor (the check that a challenge matches the original preview) exposed a missing test, which was added; with it, 15 of 15 are detected. All mutated code was restored and verified. The earlier phases' mutation checks are described in earlier history, not repeated here.
 
 Unit tests use throwaway SQLite files only. `tests/conftest.py` forces `DATABASE_URL` to SQLite and `JWT_SECRET_KEY` to a fake test value before the app loads, and refuses any non-SQLite URL, so neither Neon nor the real signing secret is reachable from the tests. Foreign keys are enabled per test connection with `PRAGMA foreign_keys=ON`. Migrations run with SQLite's default setting (tables are recreated there) and are followed by `PRAGMA foreign_key_check`.
 
 **SQLite cannot prove**: row locking (`FOR UPDATE`), concurrent checkout, single-use confirmation under races, exact `NUMERIC` behaviour, native UUID/JSON types, timezone handling, or PostgreSQL-specific constraint behaviour. None of those are claimed as tested.
-
-### Planned PostgreSQL integration tests (not set up yet)
-
-A dedicated, disposable **local** PostgreSQL database, selected by a `TEST_DATABASE_URL` variable that is used only by tests; never `DATABASE_URL`. Guards will refuse any URL that is not local or that looks like Neon or a pooler. Tests will carry a separate pytest marker (for example `pg`) and be skipped unless `TEST_DATABASE_URL` is set. They will cover concurrent checkout, row locking, single-use confirmation, atomic rollback, numeric precision and PostgreSQL-specific constraints. No cloud resources or Neon branches will be created.
 
 ## Test logins
 
@@ -210,3 +244,6 @@ There are no shared test accounts and no credentials in this repository. Create 
 | 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 2: implemented Argon2id password hashing, JWT bearer authentication, registration, login, profile endpoints, shared allergen/profile validation, and the mandatory `POST /api/eval/token`; added 333 tests, ran a mutation spot-check, and verified the API end to end against a temporary SQLite database. No schema change, no write to Neon, no commerce, MCP, agent or frontend code. | To be reviewed by the author |
 | 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 3: implemented restaurant search, menus, deterministic diet/allergen guardrails, ETA, cart services and endpoints, order history/tracking/cancellation, the order simulator, 15 PostgreSQL integration tests and 278 SQLite tests (the PostgreSQL tests could not run until the follow-up row below); changed the profile-update lock order to user-then-cart; ran mutation checks and a smoke test on a temporary SQLite database; reviewed all 40 sample intents against the services. No schema change, no write to Neon, no order-placement route. | To be reviewed by the author |
 | 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 3 PostgreSQL follow-up: wrote `scripts/setup_pg_test_db.ps1` (the author ran it; the assistant never saw any password), fixed its PostgreSQL boolean parsing, ran the 15 PostgreSQL integration tests (all pass, stable), mutation-checked them against real PostgreSQL, fixed a test-hygiene hang, made order cancellation use a conditional write with a deterministic test, and updated the docs with actual results. No write to Neon, Archiva untouched. | To be reviewed by the author |
+| 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 4: implemented order preview, single-use confirmations, atomic checkout, the two-step approval for orders above Rs 2,000, and final diet/allergen/price re-validation as reusable services plus two REST routes; wrote 83 tests (70 SQLite, 13 on real PostgreSQL); moved the PostgreSQL fixtures into shared modules; mutation-checked 17 behaviours (16 detected); ran an end-to-end server smoke test and a sample-intent check; no schema change, no write to Neon, no commit. | To be reviewed by the author |
+
+| 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 4.1: replaced the same-confirmation two-call high-value step with a server-issued second confirmation (challenge) so identical retries cannot satisfy it; rewrote the high-value tests, added 14 SQLite and 8 PostgreSQL tests, mutation-checked the protocol (15 of 15 detected after one added test), re-ran the end-to-end smoke test and updated the docs. No schema change, no write to Neon, no commit. | To be reviewed by the author |

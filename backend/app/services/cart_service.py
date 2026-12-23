@@ -119,7 +119,7 @@ def build_cart_view(db: Session, user: User, cart: Cart | None, items: list[Cart
         return CartView(
             cart_id=cart.id if cart else None, version=cart.version if cart else None, restaurant=None, items=[], item_count=0,
             total=total, budget=pricing_service.budget_info(user.default_budget, total) if user.default_budget is not None else budget_none,
-            high_value=False, high_value_threshold=pricing_service.HIGH_VALUE_THRESHOLD, eta=None, issues=[], ready_for_checkout=False,
+            high_value=False, high_value_threshold=pricing_service.high_value_threshold(), eta=None, issues=[], ready_for_checkout=False,
         )
     dishes = {d.id: d for d in db.scalars(select(Dish).where(Dish.id.in_([i.dish_id for i in items])))}
     restaurant = db.get(Restaurant, cart.restaurant_id)
@@ -155,7 +155,7 @@ def build_cart_view(db: Session, user: User, cart: Cart | None, items: list[Cart
         cart_id=cart.id, version=cart.version,
         restaurant=CartRestaurant(restaurant_id=restaurant.id, name=restaurant.name, city=restaurant.city, is_open=bool(restaurant.is_open)) if restaurant else None,
         items=lines, item_count=sum(line.quantity for line in lines), total=total, budget=budget,
-        high_value=pricing_service.is_high_value(total), high_value_threshold=pricing_service.HIGH_VALUE_THRESHOLD,
+        high_value=pricing_service.is_high_value(total), high_value_threshold=pricing_service.high_value_threshold(),
         eta=eta, issues=issues, ready_for_checkout=bool(lines) and not any(i.blocking for i in issues),
     )
 

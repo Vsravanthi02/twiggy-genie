@@ -5,12 +5,17 @@ default budget is a preference: exceeding it is reported, never used to change a
 """
 from decimal import Decimal
 
+from app.config import get_high_value_threshold
 from app.schemas.cart import BudgetInfo
 from app.services.errors import CommerceError, ErrorCode
 
 CENT = Decimal("0.01")
 MAX_MONEY = Decimal("99999999.99")  # Numeric(10, 2)
-HIGH_VALUE_THRESHOLD = Decimal("2000.00")  # an order strictly above this needs extra approval (Phase 4)
+HIGH_VALUE_THRESHOLD = Decimal("2000.00")  # the competition default; the live value comes from config.get_high_value_threshold()
+
+
+def high_value_threshold() -> Decimal:
+    return get_high_value_threshold()
 
 
 def money(value: Decimal) -> Decimal:
@@ -32,7 +37,7 @@ def cart_total(line_totals) -> Decimal:
 
 
 def is_high_value(total: Decimal) -> bool:
-    return Decimal(total) > HIGH_VALUE_THRESHOLD
+    return Decimal(total) > high_value_threshold()
 
 
 def budget_info(default_budget: Decimal | None, total: Decimal) -> BudgetInfo:

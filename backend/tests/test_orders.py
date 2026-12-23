@@ -198,13 +198,15 @@ def test_cancelling_a_missing_order_is_404(shop_client, shop_user):
     assert cancel(shop_client, shop_user(), 424242).status_code == 404
 
 
-# ---------------- no public order creation ----------------
-def test_there_is_no_way_to_create_an_order_through_the_api(shop_client, shop_user):
+# ---------------- orders can only be created through a confirmation ----------------
+def test_there_is_no_way_to_create_an_order_that_bypasses_a_confirmation(shop_client, shop_user):
+    """Phase 4: POST /api/orders/place exists, but it needs a confirmation_id from POST /api/orders/preview. Nothing else creates orders."""
     user = shop_user()
-    for method, path in (("POST", "/api/orders"), ("PUT", "/api/orders"), ("POST", "/api/orders/place"), ("POST", "/api/orders/1"),
-                         ("POST", "/api/cart/checkout"), ("POST", "/api/orders/confirm")):
+    for method, path in (("POST", "/api/orders"), ("PUT", "/api/orders"), ("POST", "/api/orders/1"),
+                         ("POST", "/api/cart/checkout"), ("POST", "/api/orders/confirm"), ("POST", "/api/orders/create")):
         assert shop_client.request(method, path, json={}, headers=user.headers).status_code in (404, 405)
+    assert shop_client.post("/api/orders/place", json={}, headers=user.headers).status_code == 422                     # confirmation required
+    assert shop_client.post("/api/orders/place", json={"total": "1.00", "items": []}, headers=user.headers).status_code == 422
     paths = shop_client.get("/openapi.json").json()["paths"]
-    methods = {(path, m) for path, ops in paths.items() for m in ops}
-    assert ("/api/orders", "post") not in methods
-    assert not any(segment in ("place", "confirm", "confirmation", "checkout") for p in paths for segment in p.split("/"))
+    creating = {(path, m) for path, ops in paths.items() for m in ops if m == "post" and path.startswith("/api/orders") and "cancel" not in path}
+    assert creating == {("/api/orders/preview", "post"), ("/api/orders/place", "post")}

@@ -1,6 +1,7 @@
 """Application settings read from the environment (and the root .env file for local development)."""
 import math
 import os
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -29,7 +30,7 @@ def get_confirmation_ttl_minutes() -> int:
 
     Only the setting exists so far; generation and expiry checks arrive with the checkout service.
     """
-    return int(os.environ.get("CONFIRMATION_TTL_MINUTES", "10"))
+    return _positive_int("CONFIRMATION_TTL_MINUTES", 10)
 
 
 # ---- authentication settings -------------------------------------------------------------------
@@ -136,3 +137,19 @@ def get_simulator_step_seconds() -> dict[str, float]:
         "PREPARING": _positive_float("SIMULATOR_PREPARING_SECONDS", 20.0),
         "OUT_FOR_DELIVERY": _positive_float("SIMULATOR_OUT_FOR_DELIVERY_SECONDS", 20.0),
     }
+
+
+def get_high_value_threshold() -> Decimal:
+    """Orders strictly ABOVE this many rupees need an extra approval step. The competition value is 2000.
+
+    Read only from the server's environment (never from a request, a model or a client). The default is the competition
+    value; a test asserts it. A different value is a deliberate deployment decision, validated here.
+    """
+    raw = os.environ.get("HIGH_VALUE_THRESHOLD_INR", "").strip() or "2000"
+    try:
+        value = Decimal(raw)
+    except InvalidOperation:
+        raise RuntimeError("HIGH_VALUE_THRESHOLD_INR must be a number.") from None
+    if not value.is_finite() or value <= 0 or value > Decimal("99999999.99"):
+        raise RuntimeError("HIGH_VALUE_THRESHOLD_INR must be a positive amount.")
+    return value.quantize(Decimal("0.01"))

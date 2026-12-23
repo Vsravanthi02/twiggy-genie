@@ -230,11 +230,13 @@ def shop_user(shop_engine):
         def __init__(self, id_, headers):
             self.id, self.headers = id_, headers
 
-    def make(city="Bengaluru", diet="nonveg", allergens=(), budget=None, lat=None, lng=None):
+    def make(city="Bengaluru", diet="nonveg", allergens=(), budget=None, lat=None, lng=None, regular=False, address="12 Example Street"):
+        """regular=True makes a registered-style user WITH a delivery address; the default is a city-only evaluation user."""
         counter["n"] += 1
         with Session(shop_engine) as s, s.begin():
             user = User(
-                email=f"shopper{counter['n']}@example.com", password_hash=None, is_eval=True, city=city, diet=diet,
+                email=f"shopper{counter['n']}@example.com", password_hash="unused-test-placeholder" if regular else None,
+                is_eval=not regular, delivery_address=address if regular else None, city=city, diet=diet,
                 allergens=list(allergens), default_budget=None if budget is None else Decimal(str(budget)), lat=lat, lng=lng,
             )
             s.add(user)
@@ -244,3 +246,7 @@ def shop_user(shop_engine):
         return ShopUser(user_id, {"Authorization": f"Bearer {token}"})
 
     return make
+
+
+# PostgreSQL integration fixtures (guarded; skipped unless TEST_DATABASE_URL is set).
+from tests.pg_common import pg, pg_engine  # noqa: E402,F401
