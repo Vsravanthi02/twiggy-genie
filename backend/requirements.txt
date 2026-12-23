@@ -1,6 +1,15 @@
-# Phase 1 (database layer). Later phases will add fastapi, uvicorn, auth, mcp and google-genai.
+# Database layer (Phase 1) and authentication API (Phase 2). Later phases add mcp and google-genai.
 SQLAlchemy==2.1.10
 alembic==1.20.1
 psycopg[binary]==3.3.10
 python-dotenv==1.2.4
 pytest==9.2.0
+
+# Web API and authentication (Phase 2)
+fastapi==0.168.4
+pydantic==2.14.4
+uvicorn==0.58.0
+argon2-cffi==25.1.0
+PyJWT==2.15.1
+email-validator==2.4.0
+httpx==0.29.0  # used by FastAPI's TestClient in the test suite

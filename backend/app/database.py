@@ -1,7 +1,10 @@
 """Database engine, session factory and declarative Base."""
+from collections.abc import Iterator
+from functools import lru_cache
+
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_database_url
 
@@ -17,3 +20,14 @@ def make_engine(url: str | None = None) -> Engine:
 
 def make_session_factory(engine: Engine) -> sessionmaker:
     return sessionmaker(bind=engine, expire_on_commit=False)
+
+
+@lru_cache
+def _default_session_factory() -> sessionmaker:
+    return make_session_factory(make_engine())
+
+
+def get_db() -> Iterator[Session]:
+    """FastAPI dependency: one session per request, always closed (uncommitted work is rolled back)."""
+    with _default_session_factory()() as session:
+        yield session

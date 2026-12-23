@@ -7,6 +7,9 @@ from dotenv import load_dotenv
 REPO_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(REPO_ROOT / ".env")
 
+JWT_ALGORITHM = "HS256"  # fixed: never read from the environment, so it can't be downgraded
+MIN_JWT_SECRET_BYTES = 32
+
 
 def get_database_url() -> str:
     """Return DATABASE_URL, normalised so SQLAlchemy uses the psycopg 3 driver for PostgreSQL."""
@@ -19,9 +22,74 @@ def get_database_url() -> str:
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
     return url
 
+
 def get_confirmation_ttl_minutes() -> int:
     """Lifetime of an order-preview confirmation. Default 10 minutes; override with CONFIRMATION_TTL_MINUTES.
 
     Only the setting exists so far; generation and expiry checks arrive with the checkout service.
     """
     return int(os.environ.get("CONFIRMATION_TTL_MINUTES", "10"))
+
+
+# ---- authentication settings -------------------------------------------------------------------
+def get_jwt_secret() -> str:
+    """Return the JWT signing secret, or raise. There is deliberately no fallback value.
+
+    Generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"
+    The error messages never include the secret itself.
+    """
+    secret = os.environ.get("JWT_SECRET_KEY", "").strip()
+    if not secret:
+        raise RuntimeError("JWT_SECRET_KEY is not set. Generate a random value and put it in .env.")
+    if len(secret.encode("utf-8")) < MIN_JWT_SECRET_BYTES or len(set(secret)) < 10:
+        raise RuntimeError(
+            f"JWT_SECRET_KEY is too weak: use at least {MIN_JWT_SECRET_BYTES} bytes of random data "
+            "(for example secrets.token_urlsafe(48))."
+        )
+    return secret
+
+
+def get_jwt_algorithm() -> str:
+    """Only HS256 is supported. A different JWT_ALGORITHM in the environment is a configuration error."""
+    configured = os.environ.get("JWT_ALGORITHM", JWT_ALGORITHM).strip()
+    if configured != JWT_ALGORITHM:
+        raise RuntimeError(f"Unsupported JWT_ALGORITHM; only {JWT_ALGORITHM} is allowed.")
+    return JWT_ALGORITHM
+
+
+def _positive_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise RuntimeError(f"{name} must be a whole number of minutes.") from None
+    if value <= 0:
+        raise RuntimeError(f"{name} must be greater than zero.")
+    return value
+
+
+def get_access_token_expire_minutes() -> int:
+    return _positive_int("ACCESS_TOKEN_EXPIRE_MINUTES", 1440)
+
+
+def get_eval_token_expire_minutes() -> int:
+    """Evaluation token lifetime. The competition spec states none, so it is configurable (default 24h)."""
+    return _positive_int("EVAL_TOKEN_EXPIRE_MINUTES", 1440)
+
+
+def get_jwt_issuer() -> str:
+    return os.environ.get("JWT_ISSUER", "").strip() or "twiggy-genie"
+
+
+def get_jwt_audience() -> str:
+    return os.environ.get("JWT_AUDIENCE", "").strip() or "twiggy-genie-api"
+
+
+def validate_auth_config() -> None:
+    """Fail fast (at application startup) if any authentication setting is missing or invalid."""
+    get_jwt_secret()
+    get_jwt_algorithm()
+    get_access_token_expire_minutes()
+    get_eval_token_expire_minutes()

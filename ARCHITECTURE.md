@@ -103,6 +103,36 @@ Ownership: the composite FK makes it impossible for a confirmation to pair a use
 - `0001` created the original seven tables (applied before this phase and unmodified).
 - `0002` is the reconciliation described above. It uses Alembic batch operations (SQLite recreates tables; PostgreSQL gets plain `ALTER`). It refuses to run if `users` or `orders` already contain rows, because it adds mandatory columns without invented defaults. It does not touch restaurants or dishes.
 - Downgrade is supported; re-imposing NOT NULL on `password_hash` fails if passwordless eval users exist, and ACCEPTED orders are mapped to `placed`.
+## Authentication and profiles (implemented in Phase 2; no schema change)
+
+Uses the existing `users` table and migration `0002`. Neon was only read during this phase; every write test ran on SQLite.
+
+```mermaid
+flowchart LR
+    C[Client / evaluator / future MCP server] -->|"Authorization: Bearer token"| D[get_current_user]
+    D --> T[validate_access_token<br/>HS256, iss, aud, exp, type]
+    T --> R[resolve_user_from_token]
+    R --> DB[(users table)]
+    C -->|"POST /api/eval/token (public)"| E[create_eval_user]
+    E --> DB
+```
+
+**Regular vs evaluation users.** Regular users register with an email, an Argon2id-hashed password, a supported city, a delivery address and a diet. Evaluation users (`is_eval = true`) are created by `POST /api/eval/token`: passwordless (`password_hash` NULL), synthetic email `eval-<32 random hex>@eval.twiggy.invalid` (the `.invalid` domain can never receive mail, and regular signup rejects it), no address, no coordinates. Every call creates a new user, so evaluation runs never share carts or orders. Password login rejects evaluation accounts by flag *and* by missing hash.
+
+**Passwords** (`auth/password.py`): Argon2id via `argon2-cffi` with library defaults and random salts; length 8 to 128; never stripped, truncated or logged; malformed stored hashes verify as `False`; a dummy verification runs for unknown emails to reduce timing differences. Route handlers are plain `def`, so FastAPI runs the slow hashing in its threadpool rather than on the event loop.
+
+**Tokens** (`auth/tokens.py`): HS256 JWT with claims `sub` (user id string), `type=access`, `iat`, `exp`, `iss`, `aud`, `jti`. Decoding pins the algorithm list to HS256 (blocks `none` and algorithm substitution), requires every claim, and checks signature, expiry, issuer, audience and type. No profile data goes into a token: the database is the source of truth. There are no refresh tokens, blacklist or token storage. Settings (`config.py`): `JWT_SECRET_KEY` (at least 32 bytes, no fallback, the app refuses to start without it), `ACCESS_TOKEN_EXPIRE_MINUTES` and `EVAL_TOKEN_EXPIRE_MINUTES` (default 1440 each; the competition states no evaluation lifetime, so it is configurable), `JWT_ISSUER=twiggy-genie`, `JWT_AUDIENCE=twiggy-genie-api`. Rotating the secret invalidates all existing tokens.
+
+**One bearer mechanism.** `get_current_user` (FastAPI) is a thin wrapper over `resolve_user_from_token(db, token)`, which has no FastAPI dependency. The future `/mcp` server will call that same function with the bearer token from its own request, so regular and evaluation tokens are validated identically with no duplicated JWT code. `/mcp` is **not implemented yet**.
+
+**Validation shared by every entry point** (`services/profile_validation.py`, `allergen_service.py`): email trimmed, lowercased and validated; diet in veg, jain, eggetarian, nonveg and never defaulted; city matched case-insensitively against the **`restaurants` table** (so it works in deployment without the ignored dataset files); coordinates both-or-neither, finite and in range; budget parsed with `Decimal` (no floats), positive, at most 2 decimals, within `Numeric(10,2)`, never silently rounded. Pydantic's default 422 body echoes the submitted value, so the app replaces it with one that returns only the location and reason (a rejected password is never sent back).
+
+**Allergens.** Canonical vocabulary, verified against the dataset: `dairy, egg, gluten, peanut, shellfish, soy, tree_nut`. Approved aliases: `peanuts`, `tree nut(s)`, `tree-nut(s)`, `tree_nuts`, `eggs`, `soya`. Input is lowercased, trimmed and de-duplicated, and returned as a sorted list. Unknown values are rejected, never dropped; `nut`/`nuts` is rejected as ambiguous; there is no fuzzy matching. This only validates and stores what a user says. **Dishes are not yet checked against allergens or diet** (commerce and guardrail phases).
+
+**Profile updates** (`PATCH /api/auth/profile`): only `delivery_address`, `city`, `lat`, `lng`, `diet`, `allergens`, `default_budget` are accepted; protected or unknown fields are rejected (422), not ignored. Omitted fields are kept; explicit null is allowed only for `default_budget`, `lat`/`lng` and (evaluation users only) `delivery_address`. The merged coordinate pair is validated, and coordinates are cleared if the city or address really changes without replacements. The update locks the user's cart then the user row, changes the profile and, **if anything actually changed and a cart exists**, increments `carts.version` in the same transaction (a no-op changes nothing; no cart is ever created here). That makes any earlier order preview stale. Future order placement must still revalidate the current profile independently.
+
+**Security assumptions and abuse.** Tokens are bearer credentials: HTTPS is required in production. Registration returns 409 for a duplicate email, which does reveal that an address is registered (required by the API contract); login gives one generic 401. Profile changes can only touch the authenticated user, because identity comes only from the validated token. `POST /api/eval/token` is deliberately public and unthrottled so the hidden evaluator cannot be blocked, which means anyone can create evaluation users and each costs one database row. Proposed, not implemented: rate limiting at the hosting edge (for example per-IP limits sized well above evaluator traffic, or an allow-list for the evaluator), plus a periodic cleanup of old unused evaluation users (`is_eval` with no cart or orders and an old `created_at`). No API key or limit was added now, to avoid risking evaluation failures.
+
 ## Architecture decisions (all provisional)
 
 1. Business logic lives in `services`; REST and MCP are thin layers over it, so both behave identically.

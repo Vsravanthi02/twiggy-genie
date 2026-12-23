@@ -14,6 +14,16 @@ import tempfile
 from pathlib import Path
 
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(tempfile.gettempdir(), 'twiggy_test_bootstrap.db').as_posix()}"
+# Dedicated, obviously fake auth settings: tests never depend on (or read) the real signing secret in .env.
+TEST_JWT_SECRET = "test-only-signing-secret-never-used-in-production-0123456789"
+os.environ.update({
+    "JWT_SECRET_KEY": TEST_JWT_SECRET,
+    "JWT_ALGORITHM": "HS256",
+    "JWT_ISSUER": "twiggy-genie",
+    "JWT_AUDIENCE": "twiggy-genie-api",
+    "ACCESS_TOKEN_EXPIRE_MINUTES": "1440",
+    "EVAL_TOKEN_EXPIRE_MINUTES": "1440",
+})
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
@@ -86,3 +96,56 @@ def seeded_engine(engine):
 def session(seeded_engine):
     with Session(seeded_engine) as s:
         yield s
+
+
+# ---- API test fixtures (Phase 2) ----------------------------------------------------------------------
+TEST_CITIES = ("Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune")
+
+
+@pytest.fixture()
+def city_engine(engine):
+    """Migrated SQLite database holding one minimal restaurant per supported city (not the full dataset)."""
+    from app.models import Restaurant
+
+    with Session(engine) as s, s.begin():
+        for i, city in enumerate(TEST_CITIES, start=1):
+            s.add(Restaurant(
+                id=f"T{i:03d}", name=f"Test Kitchen {i}", city=city, cuisine="Test", description="A test restaurant.",
+                lat=12.0 + i, lng=77.0 + i, rating=4.0, open_hours="10:00-23:00", is_open=True, price_band=1,
+            ))
+    return engine
+
+
+@pytest.fixture()
+def client(city_engine):
+    """FastAPI TestClient wired to the isolated SQLite database. Overrides are always cleaned up."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database import get_db
+    from app.main import create_app
+
+    factory = sessionmaker(bind=city_engine, expire_on_commit=False)
+
+    def override_get_db():
+        with factory() as s:
+            yield s
+
+    app = create_app()
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.fixture()
+def read(city_engine):
+    """read(lambda s: ...) runs a query in a fresh session, so assertions never see a stale snapshot."""
+
+    def _read(fn):
+        with Session(city_engine) as s:
+            return fn(s)
+
+    return _read
