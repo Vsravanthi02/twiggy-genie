@@ -153,3 +153,35 @@ def get_high_value_threshold() -> Decimal:
     if not value.is_finite() or value <= 0 or value > Decimal("99999999.99"):
         raise RuntimeError("HIGH_VALUE_THRESHOLD_INR must be a positive amount.")
     return value.quantize(Decimal("0.01"))
+
+# ---- MCP transport security (Phase 5) ------------------------------------------------------------------------
+_LOCAL_MCP_HOSTS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
+_LOCAL_MCP_ORIGINS = ("http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*")
+
+
+def _csv_setting(name: str) -> list[str]:
+    values = [v.strip() for v in os.environ.get(name, "").split(",") if v.strip()]
+    for value in values:
+        if "*" in value.replace(":*", "") or any(c.isspace() for c in value) or "/" in value.replace("://", ""):
+            raise RuntimeError(f"{name} entries must be exact host[:port] or origin values; wildcards and paths are not allowed.")
+    return values
+
+
+def get_mcp_allowed_hosts() -> list[str]:
+    """Host header values the /mcp endpoint accepts (DNS-rebinding protection stays ON).
+
+    Always includes loopback with any port. Add the deployed public host (no scheme, with a port only if it is not the
+    standard 80/443), e.g. MCP_ALLOWED_HOSTS=twiggy-genie.onrender.com. A bare "*" is rejected: it would disable the check.
+    """
+    hosts = _csv_setting("MCP_ALLOWED_HOSTS")
+    if any("://" in h for h in hosts):
+        raise RuntimeError("MCP_ALLOWED_HOSTS entries are hosts, not URLs (no https://).")
+    return [*_LOCAL_MCP_HOSTS, *hosts]
+
+
+def get_mcp_allowed_origins() -> list[str]:
+    """Browser Origin values the /mcp endpoint accepts. Requests with no Origin header (non-browser clients) are unaffected."""
+    origins = _csv_setting("MCP_ALLOWED_ORIGINS")
+    if any(not o.startswith(("http://", "https://")) for o in origins):
+        raise RuntimeError("MCP_ALLOWED_ORIGINS entries must be full origins such as https://app.example.com.")
+    return [*_LOCAL_MCP_ORIGINS, *origins]

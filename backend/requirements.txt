@@ -1,4 +1,4 @@
-# Database layer (Phase 1) and authentication API (Phase 2). Later phases add mcp and google-genai.
+# Database layer (Phase 1) and authentication API (Phase 2). Phase 5 added mcp; google-genai arrives with the agent phase.
 SQLAlchemy==2.1.10
 alembic==1.20.1
 psycopg[binary]==3.3.10
@@ -13,3 +13,10 @@ argon2-cffi==25.1.0
 PyJWT==2.15.1
 email-validator==2.4.0
 httpx==0.29.0  # used by FastAPI's TestClient in the test suite
+
+# Remote MCP server (Phase 5). mcp 1.30.0 is the last 1.x release: FastMCP + Streamable HTTP, works with the pinned httpx 0.29
+# (mcp 2.x renames FastMCP, swaps httpx for httpx2 and needs a migration; see ARCHITECTURE.md). Its own dependencies
+# (httpx-sse, sse-starlette, jsonschema, pydantic-settings, python-multipart, cryptography, pywin32 on Windows) are not pinned here.
+mcp==1.30.0
+anyio==4.16.0        # imported directly (worker-thread execution of the synchronous services)
+jsonschema==4.26.0   # used by the MCP tests to validate tool schemas (also a dependency of mcp)

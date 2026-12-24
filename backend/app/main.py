@@ -1,7 +1,7 @@
-"""FastAPI application entry point: app creation, router registration, error handling and the order simulator.
+"""FastAPI application entry point: app creation, router registration, error handling, the order simulator and /mcp.
 
-The /mcp mount is not implemented yet. No CORS middleware is configured (none existed); it will be added
-with an explicit frontend origin when the frontend phase needs it.
+/mcp is the remote MCP server (Streamable HTTP, Bearer-authenticated), mounted as one exact route. No CORS middleware is
+configured (none existed); it will be added with an explicit frontend origin when the frontend phase needs it.
 """
 import asyncio
 from contextlib import asynccontextmanager
@@ -17,6 +17,7 @@ from app.api import orders as orders_api
 from app.api import restaurants as restaurants_api
 from app.config import get_simulator_enabled, validate_auth_config
 from app.database import get_session_factory
+from app.mcp.server import McpGateway
 from app.services.errors import CommerceError, http_status_for
 from app.services.user_service import DuplicateEmailError, ProfileValidationError
 from app.simulator.order_simulator import run_simulator
@@ -27,11 +28,12 @@ async def lifespan(app: FastAPI):
     validate_auth_config()  # refuse to start with a missing or weak JWT secret
     stop = asyncio.Event()
     task = None
-    if get_simulator_enabled():  # SIMULATOR_ENABLED=false turns the background worker off (tests do this)
-        factory = getattr(app.state, 'session_factory', None) or get_session_factory()
-        task = asyncio.create_task(run_simulator(factory, stop))
     try:
-        yield
+        async with app.state.mcp.lifespan():  # the MCP session manager runs for exactly as long as the app does
+            if get_simulator_enabled():  # SIMULATOR_ENABLED=false turns the background worker off (tests do this)
+                factory = getattr(app.state, 'session_factory', None) or get_session_factory()
+                task = asyncio.create_task(run_simulator(factory, stop))
+            yield
     finally:
         stop.set()  # clean shutdown: the loop wakes immediately and finishes its current tick
         if task is not None:
@@ -40,6 +42,9 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Twiggy Genie API", lifespan=lifespan)
+    # Tests (and any embedding code) may set app.state.session_factory; otherwise the default engine is used. Read at call time.
+    app.state.mcp = McpGateway(lambda: getattr(app.state, 'session_factory', None) or get_session_factory())
+    app.add_route("/mcp", app.state.mcp)  # exactly /mcp: no mount prefix, so no /mcp/mcp and no redirect; all methods reach the auth check
     app.include_router(auth_api.router)
     app.include_router(eval_api.router)
     app.include_router(restaurants_api.router)

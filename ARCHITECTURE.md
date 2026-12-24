@@ -21,7 +21,7 @@ flowchart LR
 
 - **Commerce API** (`backend/app/api`, `services`, `models`): restaurants, menus, carts, orders; `POST /api/eval/token`.
 - **Auth** (`backend/app/auth`): password hashing, JWT issue/verify, per-user bearer dependency shared by REST and MCP.
-- **MCP server** (`backend/app/mcp`): the eight typed tools, thin wrappers over services.
+- **MCP server** (`backend/app/mcp`, implemented in Phase 5): Bearer authentication in front of the official SDK, the eight typed tools as thin wrappers over services, structured errors; see "MCP server (implemented in Phase 5)" below.
 - **Agent** (`backend/app/agent`): async Gemini tool-calling loop; emits SSE events (text, tool call, tool result).
 - **Guardrails** (`backend/app/guardrails`): validate input, tool arguments and outputs.
 - **Simulator** (`backend/app/simulator`): advances order status over time.
@@ -182,10 +182,72 @@ Checkout was exercised at the service level for the eight confirm-before-order i
 
 **Security limitations.** Search and menu results are as honest as the dataset: allergens are what the dataset declares, not a guarantee against cross-contamination. There is no rate limiting and no purge of old unconsumed confirmations. Concurrency was tested on a single local PostgreSQL 18 server, not on Neon's pooled endpoint. Carts reflect live prices, so a total can change between viewing and checkout; checkout re-validates everything at placement and rejects a changed price (`PRICE_CHANGED`). Preview rows contain the user's own delivery address in the snapshot (needed to detect a changed address). Agent-level prompt-injection resistance is untested.
 
+## MCP server (implemented in Phase 5; no schema change)
+
+The MCP server is a protocol adapter inside the existing FastAPI process: `backend/app/mcp/` (`auth.py`, `tools.py`, `errors.py`, `server.py`). It contains no business rule. Every tool calls the same service function the REST route calls, so diet, allergen, availability, price, confirmation and high-value rules cannot drift between the two interfaces. It does not call back into the app over HTTP.
+
+```mermaid
+flowchart LR
+    C([External MCP client]) -- "POST /mcp<br/>Authorization: Bearer" --> R[Route /mcp<br/>McpGateway]
+    R --> A[BearerAuthApp<br/>validate token, stamp request scope]
+    A -- "401 if invalid" --> C
+    A --> M[PostOnlyApp<br/>405 for non-POST]
+    M --> T[SDK Streamable HTTP<br/>Host/Origin check, JSON-RPC]
+    T --> F[TwiggyMCP.call_tool<br/>structured errors]
+    F --> Tool[Tool adapter<br/>identity from request scope]
+    Tool -- "worker thread,<br/>own session" --> S[Existing services]
+    S --> G[Guardrails]
+    S --> DB[(PostgreSQL)]
+```
+
+**Authentication flow.** (1) `BearerAuthApp` reads `Authorization`; no usable `Bearer <token>` gives `401` and `WWW-Authenticate: Bearer`. (2) The token is validated by `resolve_user_from_token` (the one JWT implementation: HS256 only, signature, expiry, issuer, audience, type and required claims, then the user row must exist), run in a worker thread so the synchronous SQLAlchemy call never blocks the event loop. Failure gives `401` with `Bearer error="invalid_token"`; the body is identical for every cause. (3) Only the numeric user id is attached, to a **copy** of this request's ASGI scope (any value planted upstream is overwritten). (4) `PostOnlyApp` then answers non-POST methods with `405`, and only then does the SDK see the request. Authentication therefore covers initialization, discovery, calls and every other method, and a failed check never reaches a service (a test installs tripwires on every service function).
+
+**Request isolation.** The SDK hands each tool its own request (`Context.request_context.request`); the tool reads the user id from that request's scope (`authenticated_user_id`) and fails closed (`AUTHENTICATION_REQUIRED`) if it is missing or not a positive integer. Nothing is stored in a global, a context variable or a connection, and the server is stateless (`stateless_http=True`), so identity cannot outlive the request that proved it. Context variables were deliberately not used: they would depend on how the SDK copies task context. The profile is read from the database on every call, so a changed diet or allergen applies immediately. A deterministic test makes request A stall after authentication while request B authenticates, and a negative check confirms that identity kept in a global is detected.
+
+**Database sessions.** Each tool call runs `service(db, user_id, ...)` inside `anyio.to_thread.run_sync` with its own short-lived session (`with factory() as db`), closed on exit even when the service raises; sessions are never shared between calls. The services own their transactions (they commit or roll back before returning or raising), so the adapter adds no commit or rollback. This matters for the high-value protocol: `place_order(A)` commits the challenge and then raises `HIGH_VALUE_CONFIRMATION_REQUIRED`; because the adapter does nothing further to the transaction, the challenge row survives the "failed" call (tested against the database). A test also shows the `with` closes a session whose service left a transaction open.
+
+**Tool-to-service mapping.**
+
+| Tool | Service function | Notes |
+|---|---|---|
+| `search_restaurants` | `restaurant_service.search_restaurants` | restrictions from the stored profile; arguments only narrow |
+| `get_menu` | `menu_service.get_menu` | `include_incompatible` marks dishes non-orderable, never orderable |
+| `add_to_cart` | `cart_service.add_item` | single-restaurant cart, version bump, live prices |
+| `view_cart` | `cart_service.get_cart` | read-only, creates nothing |
+| `preview_order` | `checkout_service.preview_order` | persists a single-use confirmation, no order |
+| `place_order` | `checkout_service.place_order` | one business argument; A/B challenge above Rs 2,000 |
+| `track_order` | `order_service.track_order` | ownership-scoped; not-yours equals not-found |
+| `cancel_order` | `order_service.cancel_order` | conditional write; idempotent |
+
+Responses are the services' own Pydantic models, so the REST and MCP shapes are identical and each tool's `outputSchema` is generated from them. Restaurant descriptions are not part of any model, so injected text can never be returned.
+
+**Transport and lifecycle decisions.**
+
+- *Official SDK, pinned `mcp==1.30.0`.* The protocol (JSON-RPC, initialization, version negotiation, schemas) is entirely the SDK's. mcp 2.4.1 was rejected for now: a new major version (FastMCP renamed to `MCPServer`, `httpx2` instead of `httpx`, migration guide) with no benefit this project needs; 1.30.0 works with the pinned httpx and Python 3.12 and `pip check` is clean.
+- *Stateless + JSON responses.* No sessions (nothing to leak, nothing lost on restart or behind several workers) and plain JSON replies (no SSE buffering problems behind proxies).
+- *Only POST.* The SDK answers an authenticated `GET` by opening an SSE stream that stays open forever, even in stateless mode (observed: no response within 5 s), and advertises `Allow: GET, POST, DELETE`. A server with no server-initiated messages may answer `405` instead, which avoids parking one connection per caller; a small gate (`PostOnlyApp`, after authentication) does that.
+- *One exact route, not a mount.* `/mcp` is registered as a route (not `mount`), so there is no `/mcp/mcp`, no redirect for `/mcp`, and the SDK's own `/mcp` route is reached with the full path. `/mcp/` gets Starlette's ordinary `307` to `/mcp`, and serves nothing unauthenticated.
+- *Lifecycle.* A mounted sub-application's lifespan is never run, so `McpGateway.lifespan()` runs the SDK's session manager inside the application lifespan (it starts before the simulator and stops before it: shutdown first stops accepting MCP requests, then stops the simulator). The session manager can only be run once per instance, so a fresh `FastMCP` is built per lifespan: the app can be stopped and started again, and requests outside the lifespan get `503`. Tests check one simulator and one session manager per lifespan, restart, and that the server thread ends on shutdown.
+- *Host and Origin.* The SDK's DNS-rebinding protection stays on. Loopback is always allowed; `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` add the public host and origins; `*` and paths are refused at startup. No CORS middleware was added.
+
+**Structured error handling.** `TwiggyMCP` (a `FastMCP` subclass) overrides `call_tool` only to change how failures are represented: `CommerceError` becomes an `isError` result whose `structuredContent` and JSON text block are the same `{"code", "message", "details"}` (so `details.confirmation_id` of the high-value challenge always reaches the client); pydantic argument errors become `INVALID_ARGUMENTS` with only `loc`/`msg`/`type` (the rejected input is never echoed); unknown tools become `UNKNOWN_TOOL`; anything else becomes a generic `INTERNAL_ERROR` and its traceback goes to the server log. HTTP-level failures (`401`, `405`, `406`, `413`, `421`, `403`) and JSON-RPC protocol errors stay what the HTTP layer and SDK make them. The MCP client does not validate `structuredContent` against `outputSchema` when `isError` is true (checked in the SDK), so error payloads need no output-schema change.
+
+**Security trust boundaries.** The token is trusted only after validation, and only as a user id; the database row is the authority for profile data. Tool arguments are untrusted: they are bounded (lengths, ranges, strict integers), unknown extra arguments are ignored (a test sends `approved`, `force`, `total`, `user_id` and none has any effect), and no argument can name a user, price, total, status or approval. Restaurant and menu text is data. **The backend cannot prove human consent:** a distinct second confirmation stops accidental retries and duplicate calls, but any client that holds B can submit it. External MCP clients must obtain genuine consent from their user; the Genie agent will enforce that conversationally in Phase 6.
+
+**Test coverage (Phase 5).** 197 new tests, all against a real uvicorn server on loopback with the official MCP client unless noted: protocol and transport 30; authentication 59 (including pure header-parser tests, since httpx cannot send some malformed headers); commerce through MCP 53; isolation 23 (including ASGI-level unit tests of the authentication wrapper) and injection 21; real-PostgreSQL concurrency 11 (the services' own races are in `test_pg_checkout.py`; these prove the adapter adds none). Plus a separate-process smoke test (15 checks), the sample-intent plumbing check and 14 negative checks (see README). SQLite proves identity routing and the HTTP contract; only the PostgreSQL tests are claimed for locking and races.
+
+**Tradeoffs and known limitations.**
+
+- Every tool call crosses a worker thread and opens a session: simple and safe, at the cost of one pool connection per in-flight call (SQLAlchemy defaults: 5 + 10 overflow; size it for the platform).
+- `FastMCP` calls `logging.basicConfig` at construction, which sets the root logger's level to WARNING for the whole process (and the SDK logs the content of invalid JSON-RPC requests at warning level).
+- Subclassing `FastMCP.call_tool` relies on an SDK extension point that could change in a later SDK version; the pin and the protocol tests guard it.
+- Stateless JSON means no resumable streams and no server notifications.
+- No OAuth: the competition's per-user Bearer token is the whole scheme. There is no rate limiting (and `/api/eval/token` is public), no purge of old confirmations, no HTTPS handling in the app (terminate TLS in front of it), and nothing has been deployed.
+
 ## Architecture decisions (all provisional)
 
 1. Business logic lives in `services`; REST and MCP are thin layers over it, so both behave identically.
-2. One bearer-token scheme for REST and MCP, so every tool call is scoped to a user.
+2. One bearer-token scheme for REST and MCP (implemented, Phase 5), so every tool call is scoped to a user.
 3. Custom async agent loop rather than an agent framework, to keep the flow explainable.
 4. SSE for streaming (one-directional, simple).
 5. Alembic migrations for schema; seed script loads dataset with original IDs.

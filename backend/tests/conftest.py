@@ -248,5 +248,19 @@ def shop_user(shop_engine):
     return make
 
 
+@pytest.fixture()
+def mcp_server(shop_engine):
+    """The real application served over real HTTP on loopback (own thread), backed by this test's private SQLite copy."""
+    from sqlalchemy.orm import sessionmaker
+
+    from tests.mcp_support import McpServer
+
+    server = McpServer(sessionmaker(bind=shop_engine, expire_on_commit=False)).start()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
 # PostgreSQL integration fixtures (guarded; skipped unless TEST_DATABASE_URL is set).
 from tests.pg_common import pg, pg_engine  # noqa: E402,F401

@@ -31,7 +31,7 @@ Users order food in natural language; an LLM agent calls typed tools over MCP, a
 backend/    FastAPI app (api, auth, models, schemas, services, guardrails, mcp, agent, simulator), migrations, tests
 frontend/   React + Vite + TypeScript app (components, pages, hooks, services)
 data/       Supplied dataset (120 restaurants, 3,000 dishes, 40 sample intents) - original IDs preserved
-scripts/    Utility scripts (seed_database.py)
+scripts/    Utility scripts (seed_database.py, mcp_client_example.py, setup_pg_test_db.ps1)
 evals/      Evaluation runner and results
 ```
 
@@ -60,26 +60,27 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 | Restaurant search and menus with deterministic diet/allergen rules and ETA | Done (Phase 3); tested on SQLite |
 | Cart (add, update, remove, clear, replace), live pricing, budget and high-value flag, versioning | Done (Phase 3); tested on SQLite |
 | Order history, tracking, cancellation; background order lifecycle simulator | Done (Phase 3); tested with fixture orders on SQLite. Orders are created only by Phase 4 checkout (below) |
-| Automated tests (pytest) | 824 passed, 0 failed, 0 skipped (788 on SQLite, 36 on a real local PostgreSQL 18); 719 before Phase 4, 105 added in Phases 4 and 4.1 |
+| Automated tests (pytest) | 1021 passed, 0 failed, 0 skipped (974 on SQLite, 47 on a real local PostgreSQL 18); 824 before Phase 5, 197 added in Phase 5 |
 | PostgreSQL integration tests (locking, concurrency, rollback, exact money, replay prevention, challenge races, simulator races) | Done: 36 pass on a disposable local PostgreSQL database (15 from Phase 3, 21 for checkout), stable over repeated runs. See "PostgreSQL integration tests" below |
 | Order preview, single-use confirmations, atomic checkout, two-confirmation challenge for orders above Rs 2,000, final diet/allergen/price re-validation | Done (Phase 4, hardened in 4.1); tested on SQLite and PostgreSQL. The human-approval trust boundary for external clients is documented below |
-| MCP server and 8 tools | Not started |
-| Guardrails | Not started |
+| Remote MCP server at `/mcp` (Streamable HTTP, per-user bearer auth) with the 8 typed tools | Done (Phase 5); tested with the official Python MCP client over real HTTP on SQLite and real local PostgreSQL; not deployed, not tested with any other MCP client. See "MCP server (Phase 5)" below |
+| Backend guardrails (diet, allergens, availability, prices, confirmations, high-value challenge) | Done (Phases 3, 4, 4.1), enforced by the services behind REST and MCP |
+| Agent-level guardrails (LLM input/output checks) | Not started |
 | Agent loop and SSE streaming | Not started |
 | Frontend | Not started |
-| Order simulator | Not started |
+| Order simulator | Done (Phase 3); exercised through MCP tracking in Phase 5 |
 | Evaluations | Not run |
 | Deployment | Not started |
 
 ### Implemented vs not implemented
 
-**Implemented:** the database schema (eight application tables, of which only `restaurants` and `dishes` hold data), Alembic migrations `0001` and `0002`, dataset seeding, authentication and profiles, restaurant search, menus, deterministic diet and allergen checks, ETA estimation, the cart with live pricing and versioning, order history, tracking and cancellation, the background order simulator, and (Phase 4) order preview, single-use time-limited confirmations bound to the user and the exact cart version, atomic order placement, a backend-enforced two-confirmation challenge for orders above Rs 2,000 (an identical retry cannot satisfy it), and re-validation of diet, allergens, availability, delivery and prices at placement. Tested on SQLite and on a real local PostgreSQL database; the Phase 4.1 hardening of the high-value step is included.
+**Implemented:** the database schema (eight application tables, of which only `restaurants` and `dishes` hold data), Alembic migrations `0001` and `0002`, dataset seeding, authentication and profiles, restaurant search, menus, deterministic diet and allergen checks, ETA estimation, the cart with live pricing and versioning, order history, tracking and cancellation, the background order simulator, and (Phase 4) order preview, single-use time-limited confirmations bound to the user and the exact cart version, atomic order placement, a backend-enforced two-confirmation challenge for orders above Rs 2,000 (an identical retry cannot satisfy it), and re-validation of diet, allergens, availability, delivery and prices at placement. Tested on SQLite and on a real local PostgreSQL database; the Phase 4.1 hardening of the high-value step is included. **Phase 5** added the remote MCP server (`/mcp`, Streamable HTTP, Bearer authentication, eight typed tools with structured output and structured errors), reusing those services unchanged.
 
-**Not implemented:** the `/mcp` server and its 8 tools, the Genie agent (and with it any proof that a *human* approved an order), conversational memory, the frontend, SSE/WebSocket tracking, agent-level prompt-injection testing, evaluations, deployment and rate limiting. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
+**Not implemented:** the Genie agent (and with it any proof that a *human* approved an order), conversational memory, the frontend, SSE/WebSocket tracking, agent-level prompt-injection testing, evaluations, deployment (including HTTPS and public-host configuration for `/mcp`) and rate limiting. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
 
 ## Setup
 
-The authentication, commerce and checkout APIs run; the MCP server, agent and frontend are **not implemented** yet. Optional non-secret settings (delivery speed, cart quantity cap, confirmation lifetime, high-value threshold, simulator timings) are listed in `.env.example`; set `SIMULATOR_ENABLED=false` to turn the background order simulator off.
+The authentication, commerce and checkout APIs and the MCP server (`/mcp`) run; the agent and frontend are **not implemented** yet. Optional non-secret settings (delivery speed, cart quantity cap, confirmation lifetime, high-value threshold, simulator timings, `MCP_ALLOWED_HOSTS`/`MCP_ALLOWED_ORIGINS` for a public deployment) are listed in `.env.example`; set `SIMULATOR_ENABLED=false` to turn the background order simulator off.
 
 ```powershell
 python -m venv .venv
@@ -199,11 +200,140 @@ curl -X POST http://127.0.0.1:8000/api/orders/place -H "Authorization: Bearer <t
 
 Restaurant descriptions (eight contain prompt injections) are never read, stored in snapshots or returned by checkout; regression tests show they cannot change prices, addresses, approvals or any decision. Agent-level injection resistance has **not** been tested yet (Phases 6 and 8). Rate limiting does not exist: preview creates one small row per call, and old unconsumed confirmations are not purged (a deployment-time rate limit and a periodic purge are still needed).
 
+### MCP server (Phase 5)
+
+The eight ordering tools are exposed as a remote MCP server inside the same FastAPI process. It is a thin protocol adapter: every tool calls the existing service (the same code the REST API uses), so the diet, allergen, availability, price and confirmation rules are the ones described above, not a second copy.
+
+| | |
+|---|---|
+| **Endpoint** | `POST /mcp` (exactly this path: no `/mcp/mcp`, no redirect; `/mcp/` answers `307` to `/mcp`) |
+| **Transport** | MCP **Streamable HTTP**, stateless, plain JSON responses (no SSE stream). Only `POST` is served: `GET`, `DELETE`, etc. answer `405` with `Allow: POST`, because the server keeps no sessions and sends no server-initiated messages |
+| **SDK** | the official `mcp` package, **pinned `mcp==1.30.0`** (FastMCP). Negotiates protocol versions up to `2025-11-25` (verified: it answered `2025-11-25`, and a client asking for `2024-11-05` got `2024-11-05`) |
+| **Authentication** | `Authorization: Bearer <token>` on **every** request (initialize, tool discovery, tool calls, any method). Same JWT as the REST API; evaluation tokens and login tokens both work. Missing or invalid: `401` with `WWW-Authenticate: Bearer` (`Bearer error="invalid_token"` when a token was sent) and the body `{"detail": "Not authenticated."}`, identical for every cause |
+| **Identity** | only from the validated token, re-read from the database on every request. No tool accepts a user id, price, total, status or approval flag |
+| **Host/Origin protection** | the SDK's DNS-rebinding protection stays **on**: wrong `Host` gives `421`, wrong `Origin` gives `403`. Loopback is always allowed; for a public deployment set `MCP_ALLOWED_HOSTS` (for example `twiggy.example.com`) and, for browsers, `MCP_ALLOWED_ORIGINS`. `*` is rejected at startup |
+
+**Why 1.30.0 and not the newer 2.x:** `mcp` 2.4.1 is a new major version that renames FastMCP to `MCPServer`, replaces `httpx` with a different package (`httpx2`) and ships a migration guide. 1.30.0 keeps FastMCP, works with the project's pinned `httpx 0.29`, supports Python 3.12, and is the more conservative choice for an evaluator client of unknown version. `pip check` is clean.
+
+#### Get a token and connect
+
+```bash
+# Evaluation token (public, no auth). The response is exactly {"token": "<jwt>"}; each call creates a fresh isolated user.
+curl -s -X POST http://127.0.0.1:8000/api/eval/token -H "Content-Type: application/json" \
+  -d '{"diet": "veg", "allergens": ["peanuts"], "city": "Bengaluru", "budget": 500}'
+```
+
+```powershell
+# Terminal 1 (from backend/): start the server; the MCP endpoint is then http://127.0.0.1:8000/mcp
+..\.venv\Scripts\python -m uvicorn app.main:app
+# Terminal 2 (from the repo root): run the example client. It lists the tools, searches and shows the cart; it never orders.
+$env:MCP_TOKEN = "<token from /api/eval/token>"
+.venv\Scripts\python scripts\mcp_client_example.py
+```
+
+[`scripts/mcp_client_example.py`](scripts/mcp_client_example.py) is the verified client. The core of it (official SDK, 1.30.0 API; `streamablehttp_client` is deprecated in this version):
+
+```python
+import asyncio, os, httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+async def main():
+    headers = {"Authorization": f"Bearer {os.environ['MCP_TOKEN']}"}           # token from the environment, never hard-coded
+    async with httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(30.0, read=120.0)) as http:
+        async with streamable_http_client("http://127.0.0.1:8000/mcp", http_client=http) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                tools = (await session.list_tools()).tools                       # exactly eight
+                found = await session.call_tool("search_restaurants", {"limit": 3})
+                print([t.name for t in tools], found.structuredContent["total"], found.isError)
+
+asyncio.run(main())
+```
+
+#### The eight tools
+
+Names are fixed by the competition. **Argument names are my choice** where the supplied dataset notes are silent (they mention only `get_menu` on `R001` and `add_to_cart` with `D0001`), kept identical to the REST parameters; this is an unverified assumption about the hidden evaluator. Unknown extra arguments are ignored, never read.
+
+| Tool | Arguments (required in **bold**) | Returns (structured, same shape as REST) | Side effects |
+|---|---|---|---|
+| `search_restaurants` | `q`, `dish`, `cuisine`, `city`, `min_rating`, `max_dish_price`, `max_price_band`, `diet`, `exclude_allergens` (list), `max_eta_minutes`, `include_closed` (false), `sort` ("rating"), `limit`, `offset` | `RestaurantSearchResponse`: results with eligible dishes, prices, ETA, `orderable`, and the `applied` restrictions | none (read-only) |
+| `get_menu` | **`restaurant_id`**, `q`, `max_price`, `min_rating`, `min_spice`, `max_spice`, `diet`, `jain_only`, `exclude_allergens`, `include_incompatible` (false), `sort` ("name"), `limit`, `offset` | `MenuResponse`: dishes with `dish_id`, price, `veg_type`, `jain_friendly`, allergens, prep time, `orderable` and a reason when not | none (read-only) |
+| `add_to_cart` | **`dish_id`**, `quantity` (integer, default 1) | `CartView` | changes the cart; **not idempotent** (quantities add up); never clears or replaces another restaurant's cart |
+| `view_cart` | none | `CartView`: items, totals (INR), restaurant, `version`, budget, `high_value`, issues, `ready_for_checkout`; valid when empty | none (read-only) |
+| `preview_order` | none | `PreviewResponse` with `confirmation_id`, `expires_at`, exact total, ETA, warnings, `high_value_confirmation_required`, `next_action` | writes a single-use confirmation; creates **no order**; cart and its version untouched |
+| `place_order` | **`confirmation_id`** (the only business argument) | `PlaceOrderResponse` (the order), or an error | creates the order, consumes the confirmation, empties the cart (consequential) |
+| `track_order` | **`order_id`** (integer) | `OrderView` with `status` PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY, DELIVERED or CANCELLED | none; does not advance the simulator |
+| `cancel_order` | **`order_id`** (integer) | `CancelOrderResponse` (`already_cancelled` flag) | cancels if PLACED or ACCEPTED (consequential, final); repeating is a no-op |
+
+Every tool publishes an input schema, an **output schema**, a description written for tool selection, and MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, all with `openWorldHint: false`): the four reads are read-only and idempotent; `add_to_cart` and `preview_order` are neither read-only nor idempotent; `place_order` and `cancel_order` are destructive. Annotations are advisory; the server enforces everything itself.
+
+#### Results and errors
+
+A success returns the model above as `structuredContent` and as a JSON text block. A **business failure is a tool result with `isError: true`** whose `structuredContent` (and identical JSON text block) is `{"code", "message", "details"}`, the same codes as the REST API. Real examples:
+
+```text
+view_cart on a new user:   {"cart_id": null, "version": null, "items": [], "item_count": 0, "total": "0.00", "high_value": false, "ready_for_checkout": false, ...}
+place_order("nope"):       isError=true  {"code": "INVALID_CONFIRMATION", "message": "The confirmation id is not valid. Use the confirmation_id returned by preview_order.", "details": {}}
+add_to_cart("D9999"):      isError=true  {"code": "DISH_NOT_FOUND", "message": "Dish not found.", "details": {"dish_id": "D9999"}}
+add_to_cart(quantity="two"): isError=true  {"code": "INVALID_ARGUMENTS", "message": "The tool arguments are invalid.", "details": {"errors": [{"loc": ["quantity"], "msg": "Input should be a valid integer", "type": "int_type"}]}}
+```
+
+| Kind | How it appears |
+|---|---|
+| Authentication | HTTP `401` + `WWW-Authenticate` (before any MCP processing; no service is called) |
+| Transport / host | HTTP `405` (method), `406`/`400` (headers or content type), `413` (body over 4 MiB, SDK limit), `421`/`403` (Host/Origin) |
+| Protocol | JSON-RPC error from the SDK (for example `-32700` bad JSON, `-32602` unknown method) |
+| Invalid arguments | `isError` result, code `INVALID_ARGUMENTS`, only where and why (the rejected value is never echoed) |
+| Unknown tool | `isError` result, code `UNKNOWN_TOOL` |
+| Business rule | `isError` result with the service's own code (`DIET_VIOLATION`, `CONFIRMATION_EXPIRED`, ...) |
+| Unexpected failure | `isError` result, code `INTERNAL_ERROR`, a generic message; the traceback goes to the server log only. No SQL, connection string or secret is ever sent |
+
+#### Orders above Rs 2,000 through MCP
+
+`preview_order` returns confirmation **A** with `high_value_confirmation_required: true`. After the user's first approval, `place_order(A)` **never places**: it returns the error `HIGH_VALUE_CONFIRMATION_REQUIRED` and the new confirmation **B** in `details.confirmation_id` (the challenge is committed even though the call "fails"):
+
+```text
+isError=true {"code": "HIGH_VALUE_CONFIRMATION_REQUIRED", "message": "This order (Rs 2500.00) is above Rs 2000.00 and needs an additional confirmation. Nothing was placed. ...",
+  "details": {"confirmation_id": "<B>", "replaces_confirmation_id": "<A>", "total": "2500.00", "threshold": "2000.00", "expires_at": "..."}}
+```
+
+Repeating `place_order(A)` returns the same B and never places; only `place_order(B)` does, once. Exactly Rs 2,000.00 is an ordinary order. The MCP adapter never previews, approves, places or retries on its own. **Trust boundary:** the backend enforces a distinct second confirmation, but it cannot know that a *person* approved: an external MCP client could submit B automatically. External clients must show the total to their user and obtain genuine consent; the Genie agent (Phase 6) will enforce this in conversation and does not exist yet.
+
+#### How requests are isolated
+
+`BearerAuthApp` validates the token with the same `resolve_user_from_token` as REST, runs that database lookup off the event loop, and puts only the numeric user id into **a copy of that request's ASGI scope**. A tool reads its caller from its own request and fails closed if there is none. There is no global or per-connection "current user", the server is stateless, every tool call opens its own SQLAlchemy session in a worker thread and closes it, and the profile is read fresh from the database each time. The services keep their own transactions (the adapter never commits or rolls back).
+
+#### Phase 5 results (what was actually run)
+
+All of this ran on Windows against local disposable databases; **nothing was written to Neon** and nothing is deployed.
+
+- **Regression:** 1021 passed, 0 failed, 0 skipped (824 before Phase 5 + 197 new). SQLite 974, real local PostgreSQL 18: 47 (the 36 existing + 11 new). About 5.5 minutes, because the new suites start real HTTP servers.
+- **New tests (197):** protocol and transport 30 (official client over real HTTP: initialization, negotiation, exactly eight tools in order, valid input and output schemas, annotations, no identity or money arguments, error shapes, no redirects, method gate, malformed requests, Host/Origin checks, lifecycle and restart); authentication 59 (every malformed/forged/expired/wrong-issuer/wrong-audience/wrong-type/missing-claim token, unknown and deleted users, mid-use expiry, services never reached, logs free of tokens); commerce through MCP 53 (search, diet and allergen filtering, menus, cart rules, preview, placement, replay, expiry, staleness, price change, tracking through the whole simulator lifecycle, cancellation, the Rs 2,000 boundary and the A/B challenge, with "a rejected call changes nothing" checked against the database); isolation and injection 44; PostgreSQL concurrency 11 (eight callers racing one confirmation create one order, eight racing the high-value original issue one challenge and place nothing, one order from the challenge, concurrent cancels, concurrent adds, eight users ordering at once, users attacking each other's ids, connections all returned).
+- **Negative checks:** 14 deliberate breakages of the new code (three authentication bypasses, identity kept in a global, fail-open identity, an auto-approving adapter, a dropped challenge id, flattened business errors, unclosed sessions, removed method gate, disabled Host protection, a ninth tool, a wrong annotation, an approval-flag argument). **14 of 14 are now detected, but not at the first attempt:** the global-identity and unclosed-session breakages first survived (sequential tests cannot see shared identity, and today's services always end their own transactions), so two tests were added (an overlapping-requests test and a leaked-transaction test); one breakage was first "caught" only because it contained a syntax error and was redefined. Everything was restored and hash-checked.
+- **Live smoke test:** a separate uvicorn process on a throwaway SQLite copy of the real dataset, the official client, the simulator running: 15 of 15 checks passed (token, initialize, eight tools, search, menu, cart, preview, place, tracking PLACED to DELIVERED, cancel, the full A/B high-value flow with repeated A placing nothing, 401 for missing and invalid tokens, a second user unable to track, cancel or place the first user's order or confirmation, none of the eight injected descriptions in any output).
+- **Not tested:** ChatGPT, Claude Desktop, MCP Inspector or any client other than the official Python SDK 1.30.0 and raw HTTP; Neon; any deployment; HTTPS.
+
+#### Known limitations and what a public deployment still needs
+
+- No rate limiting anywhere, and `POST /api/eval/token` is public: anyone can mint unlimited users and then call `/mcp`. Put a rate limit in front (reverse proxy or platform) and purge old unconsumed confirmations.
+- HTTPS is required (bearer tokens are credentials), plus `MCP_ALLOWED_HOSTS` for the public host. Check the platform's request timeout and connection-pool size: each tool call holds one database connection for its duration.
+- The hidden evaluator's exact expectations are unverified (argument names, whether it passes `order_id` as an integer, and how it handles a high-value order that needs two `place_order` calls). The sample-intent check below is mechanical plumbing, not natural-language success.
+- Prompt-injection resistance is shown only for the data layer (no description text is ever returned, and none of it changes behaviour). Agent-level resistance is Phase 6 and 8 work.
+- Stateless JSON mode means no server-to-client notifications and no resumable streams, by design.
+- PostgreSQL concurrency was tested on one local PostgreSQL 18 server, **not** through Neon's pooled endpoint; pooler behaviour under load is unverified.
+- FastMCP calls `logging.basicConfig` when the server is built, which sets the process-wide root log level to WARNING. This needs a deployment review (log levels, handlers and what is retained) before going public.
+- Connectivity from external clients (ChatGPT, Claude Desktop, MCP Inspector) has **not** been tested.
+- **The project is not competition-ready yet:** the Genie agent (which must enforce conversational human approval, including the second high-value approval, in Phase 6), the frontend, evaluations, HTTPS and public deployment, rate limiting and confirmation cleanup are all still pending.
+- The SDK logs the body of an invalid JSON-RPC request at warning level; tokens travel in headers, and a test asserts that no token or signing secret appears in the captured logs, but treat server logs as sensitive.
+
+**Sample intents (mechanical check through the MCP tools, hand-translated arguments, no agent):** of the eight confirm-before-order intents, 1, 2, 8, 22 and 36 run end to end (search, menu, cart, preview, place) through MCP; 5, 15 and 29 have no matching dish in the dataset (paneer biryani in Pune; chicken biryani in Delhi and Pune). Dataset gaps found earlier still apply: intents 10, 17, 24, 31, 38 (Chinese food with a soy allergy) and 20, 34 (a dessert under Rs 150 with a tree-nut allergy in Mumbai and Hyderabad) have no eligible dish, and intent 6 names a restaurant ("Spice House 7") that does not exist. The dataset was not modified, and `evals/results.json` still records that no evaluation has been run.
+
 ### PostgreSQL integration tests
 
 Concurrency, row locking, rollback, exact `NUMERIC` and timezone behaviour can only be shown on PostgreSQL, so 15 tests (`pytest -m pg`) run against a **disposable local PostgreSQL 18 database**. They are skipped (and reported as skipped, never as passed) when `TEST_DATABASE_URL` is not set.
 
-**Results:** 36 passed (15 from Phase 3 plus 21 for checkout), stable across repeated runs. Phase 3 tests cover: eight concurrent first additions creating exactly one cart with no lost updates, concurrent additions and quantity updates, operations waiting behind the user-row lock, no deadlock between profile updates and cart additions, rollback that releases its locks, cancellation racing the simulator, several simulator workers performing each transition exactly once, exact decimal money, timezone-aware timestamps, and CHECK, UNIQUE and foreign-key enforcement. Phase 4 tests cover: ten concurrent `place_order` calls with one confirmation creating exactly one order; six confirmations of one cart version creating one order; replay rejected with the original order id; checkout racing a cart change, a new allergy, a preview and a high-value challenge; placement waiting for the user-row lock; a failure after the order and consumption were written rolling everything back and releasing every lock; no deadlock between checkout, previews and profile updates; exact decimals, native UUIDs and timezone-aware expiry; the database rejecting one order linked to two confirmations; and a checkout-created order advancing through the simulator. Phase 4.1 added the hardened high-value protocol: twelve concurrent calls with the original confirmation issuing exactly one challenge and placing nothing, repeated calls never minting a second challenge, ten concurrent placements with the challenge creating exactly one order, the original never placing even while racing the challenge, issuance racing a cart change leaving no usable stale challenge, issuance and challenge placement each rolling back atomically and releasing their locks, and used challenges not replaying into a second order.
+**Results:** 47 passed (15 from Phase 3, 21 for checkout, 11 for the MCP server in `tests/test_mcp_pg.py`), stable across repeated runs. Phase 3 tests cover: eight concurrent first additions creating exactly one cart with no lost updates, concurrent additions and quantity updates, operations waiting behind the user-row lock, no deadlock between profile updates and cart additions, rollback that releases its locks, cancellation racing the simulator, several simulator workers performing each transition exactly once, exact decimal money, timezone-aware timestamps, and CHECK, UNIQUE and foreign-key enforcement. Phase 4 tests cover: ten concurrent `place_order` calls with one confirmation creating exactly one order; six confirmations of one cart version creating one order; replay rejected with the original order id; checkout racing a cart change, a new allergy, a preview and a high-value challenge; placement waiting for the user-row lock; a failure after the order and consumption were written rolling everything back and releasing every lock; no deadlock between checkout, previews and profile updates; exact decimals, native UUIDs and timezone-aware expiry; the database rejecting one order linked to two confirmations; and a checkout-created order advancing through the simulator. Phase 4.1 added the hardened high-value protocol: twelve concurrent calls with the original confirmation issuing exactly one challenge and placing nothing, repeated calls never minting a second challenge, ten concurrent placements with the challenge creating exactly one order, the original never placing even while racing the challenge, issuance racing a cart change leaving no usable stale challenge, issuance and challenge placement each rolling back atomically and releasing their locks, and used challenges not replaying into a second order.
 
 **One-time setup** (you run it; it asks for the PostgreSQL administrator password with hidden input and never prints any password):
 
@@ -223,7 +353,7 @@ It creates a non-superuser role `twiggy_test` with a random password, the databa
 
 ### Testing and its limits
 
-Last run: **824 passed, 0 failed, 0 skipped** in about 99 seconds (`python -m pytest` in `backend/`, with `TEST_DATABASE_URL` set so the 36 PostgreSQL tests run too; without it those are reported as skipped, never as passed). Phase 4 added 83 tests (52 checkout, 18 high-value, 13 PostgreSQL) and Phase 4.1 added 22 more (14 high-value challenge tests on SQLite, 8 on PostgreSQL), after rewriting the high-value tests that had encoded the unsafe same-id second call. Mutation checks: Phase 4 broke 17 scenarios (16 unique code sites): 16 scenarios detected, 1 survived (removing only the confirmation-row lock, which is defence in depth because the user-row lock already serialises everything). Phase 4.1 broke 15 scenarios (16 sites, one scenario touching two): 14 were detected at first and the survivor (the check that a challenge matches the original preview) exposed a missing test, which was added; with it, 15 of 15 are detected. All mutated code was restored and verified. The earlier phases' mutation checks are described in earlier history, not repeated here.
+Last run: **1021 passed, 0 failed, 0 skipped** in about 5.5 minutes (`python -m pytest` in `backend/`, with `TEST_DATABASE_URL` set so the 47 PostgreSQL tests run too; without it those are reported as skipped, never as passed). Phase 5 added 197 tests, and the suite is slower than before (99 s) because the new suites start real HTTP servers. Phase 4 added 83 tests (52 checkout, 18 high-value, 13 PostgreSQL) and Phase 4.1 added 22 more (14 high-value challenge tests on SQLite, 8 on PostgreSQL), after rewriting the high-value tests that had encoded the unsafe same-id second call. Mutation checks: Phase 4 broke 17 scenarios (16 unique code sites): 16 scenarios detected, 1 survived (removing only the confirmation-row lock, which is defence in depth because the user-row lock already serialises everything). Phase 4.1 broke 15 scenarios (16 sites, one scenario touching two): 14 were detected at first and the survivor (the check that a challenge matches the original preview) exposed a missing test, which was added; with it, 15 of 15 are detected. All mutated code was restored and verified. Phase 5's 14 negative checks are described in the MCP section above. The earlier phases' mutation checks are described in earlier history, not repeated here.
 
 Unit tests use throwaway SQLite files only. `tests/conftest.py` forces `DATABASE_URL` to SQLite and `JWT_SECRET_KEY` to a fake test value before the app loads, and refuses any non-SQLite URL, so neither Neon nor the real signing secret is reachable from the tests. Foreign keys are enabled per test connection with `PRAGMA foreign_keys=ON`. Migrations run with SQLite's default setting (tables are recreated there) and are followed by `PRAGMA foreign_key_check`.
 
@@ -247,6 +377,7 @@ There are no shared test accounts and no credentials in this repository. Create 
 | 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 4: implemented order preview, single-use confirmations, atomic checkout, the two-step approval for orders above Rs 2,000, and final diet/allergen/price re-validation as reusable services plus two REST routes; wrote 83 tests (70 SQLite, 13 on real PostgreSQL); moved the PostgreSQL fixtures into shared modules; mutation-checked 17 behaviours (16 detected); ran an end-to-end server smoke test and a sample-intent check; no schema change, no write to Neon, no commit. | To be reviewed by the author |
 | 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 4.1: replaced the same-confirmation two-call high-value step with a server-issued second confirmation (challenge) so identical retries cannot satisfy it; rewrote the high-value tests, added 14 SQLite and 8 PostgreSQL tests, mutation-checked the protocol (15 of 15 detected after one added test), re-ran the end-to-end smoke test and updated the docs. No schema change, no write to Neon, no commit. | To be reviewed by the author |
 | 2026-12-24 | Claude Code (Claude Sonnet 5.5) | Commit-attribution configuration: added project `.claude/settings.json` so Claude Code adds no `Co-Authored-By` trailer, footer or session link to future commits and pull requests. Git author is set to the repository owner. No application code changed. | Configuration chosen and requested by the author |
+| 2026-12-24 | Claude Code (Claude Sonnet 5.5) | Phase 5: implemented the remote MCP server (`backend/app/mcp/`: Bearer authentication in front of the official SDK, eight tools over the existing services, structured error results, method gate, host/origin configuration), wired its lifecycle into the FastAPI app, pinned `mcp==1.30.0`, added `scripts/mcp_client_example.py`, wrote 197 tests (including real-HTTP official-client suites and 11 real-PostgreSQL concurrency tests), ran 14 negative checks (two survived at first and led to two added tests), a 15-check live smoke test and a read-only Neon verification, and updated the docs. No schema change, no write to Neon, no commit. | To be reviewed by the author |
 
 ### Note on commit attribution and AI disclosure
 
