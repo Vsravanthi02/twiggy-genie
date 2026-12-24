@@ -60,13 +60,13 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 | Restaurant search and menus with deterministic diet/allergen rules and ETA | Done (Phase 3); tested on SQLite |
 | Cart (add, update, remove, clear, replace), live pricing, budget and high-value flag, versioning | Done (Phase 3); tested on SQLite |
 | Order history, tracking, cancellation; background order lifecycle simulator | Done (Phase 3); tested with fixture orders on SQLite. Orders are created only by Phase 4 checkout (below) |
-| Automated tests (pytest) | 1021 passed, 0 failed, 0 skipped (974 on SQLite, 47 on a real local PostgreSQL 18); 824 before Phase 5, 197 added in Phase 5 |
+| Automated tests (pytest) | 1450 passed, 0 failed, 0 skipped (1394 on SQLite, 56 on a real local PostgreSQL 18); 1021 before Phase 6, 429 added in Phase 6 |
 | PostgreSQL integration tests (locking, concurrency, rollback, exact money, replay prevention, challenge races, simulator races) | Done: 36 pass on a disposable local PostgreSQL database (15 from Phase 3, 21 for checkout), stable over repeated runs. See "PostgreSQL integration tests" below |
 | Order preview, single-use confirmations, atomic checkout, two-confirmation challenge for orders above Rs 2,000, final diet/allergen/price re-validation | Done (Phase 4, hardened in 4.1); tested on SQLite and PostgreSQL. The human-approval trust boundary for external clients is documented below |
 | Remote MCP server at `/mcp` (Streamable HTTP, per-user bearer auth) with the 8 typed tools | Done (Phase 5); tested with the official Python MCP client over real HTTP on SQLite and real local PostgreSQL; not deployed, not tested with any other MCP client. See "MCP server (Phase 5)" below |
 | Backend guardrails (diet, allergens, availability, prices, confirmations, high-value challenge) | Done (Phases 3, 4, 4.1), enforced by the services behind REST and MCP |
-| Agent-level guardrails (LLM input/output checks) | Not started |
-| Agent loop and SSE streaming | Not started |
+| Agent-level guardrails (tool allowlist and schemas, approval gate, false-claim guard, destructive-intent checks) | Done (Phase 6); resistance of the model itself to manipulation is not yet evaluated (Phase 8) |
+| Genie agent: Gemini native function calling, multi-turn conversations, deterministic approval gate (including the above-₹2,000 second approval), session allergy and budget enforcement, free-tier request limiter, chat API with SSE | Done (Phase 6); tested with a scripted model on SQLite and PostgreSQL, and verified with a limited live run against the real free-tier model (24 requests). Not deployed. See "Genie" below |
 | Frontend | Not started |
 | Order simulator | Done (Phase 3); exercised through MCP tracking in Phase 5 |
 | Evaluations | Not run |
@@ -74,13 +74,13 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 
 ### Implemented vs not implemented
 
-**Implemented:** the database schema (eight application tables, of which only `restaurants` and `dishes` hold data), Alembic migrations `0001` and `0002`, dataset seeding, authentication and profiles, restaurant search, menus, deterministic diet and allergen checks, ETA estimation, the cart with live pricing and versioning, order history, tracking and cancellation, the background order simulator, and (Phase 4) order preview, single-use time-limited confirmations bound to the user and the exact cart version, atomic order placement, a backend-enforced two-confirmation challenge for orders above Rs 2,000 (an identical retry cannot satisfy it), and re-validation of diet, allergens, availability, delivery and prices at placement. Tested on SQLite and on a real local PostgreSQL database; the Phase 4.1 hardening of the high-value step is included. **Phase 5** added the remote MCP server (`/mcp`, Streamable HTTP, Bearer authentication, eight typed tools with structured output and structured errors), reusing those services unchanged.
+**Implemented:** the database schema (eight application tables, of which only `restaurants` and `dishes` hold data), Alembic migrations `0001` and `0002`, dataset seeding, authentication and profiles, restaurant search, menus, deterministic diet and allergen checks, ETA estimation, the cart with live pricing and versioning, order history, tracking and cancellation, the background order simulator, and (Phase 4) order preview, single-use time-limited confirmations bound to the user and the exact cart version, atomic order placement, a backend-enforced two-confirmation challenge for orders above Rs 2,000 (an identical retry cannot satisfy it), and re-validation of diet, allergens, availability, delivery and prices at placement. Tested on SQLite and on a real local PostgreSQL database; the Phase 4.1 hardening of the high-value step is included. **Phase 6** added Genie, the conversational agent (Gemini native function calling, a server-controlled approval state machine, session constraints, a free-tier request limiter, a chat API with SSE). **Phase 5** added the remote MCP server (`/mcp`, Streamable HTTP, Bearer authentication, eight typed tools with structured output and structured errors), reusing those services unchanged.
 
-**Not implemented:** the Genie agent (and with it any proof that a *human* approved an order), conversational memory, the frontend, SSE/WebSocket tracking, agent-level prompt-injection testing, evaluations, deployment (including HTTPS and public-host configuration for `/mcp`) and rate limiting. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
+**Not implemented:** durable conversational memory, the frontend, SSE/WebSocket tracking, agent-level prompt-injection testing, evaluations, deployment (including HTTPS and public-host configuration for `/mcp`) and rate limiting. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
 
 ## Setup
 
-The authentication, commerce and checkout APIs and the MCP server (`/mcp`) run; the agent and frontend are **not implemented** yet. Optional non-secret settings (delivery speed, cart quantity cap, confirmation lifetime, high-value threshold, simulator timings, `MCP_ALLOWED_HOSTS`/`MCP_ALLOWED_ORIGINS` for a public deployment) are listed in `.env.example`; set `SIMULATOR_ENABLED=false` to turn the background order simulator off.
+The authentication, commerce and checkout APIs, the MCP server (`/mcp`) and the Genie chat API run; the frontend is **not implemented** yet. Genie needs a free-tier `GEMINI_API_KEY` (see "Genie" below); everything else works without it. Optional non-secret settings (delivery speed, cart quantity cap, confirmation lifetime, high-value threshold, simulator timings, `MCP_ALLOWED_HOSTS`/`MCP_ALLOWED_ORIGINS` for a public deployment) are listed in `.env.example`; set `SIMULATOR_ENABLED=false` to turn the background order simulator off.
 
 ```powershell
 python -m venv .venv
@@ -329,11 +329,151 @@ All of this ran on Windows against local disposable databases; **nothing was wri
 
 **Sample intents (mechanical check through the MCP tools, hand-translated arguments, no agent):** of the eight confirm-before-order intents, 1, 2, 8, 22 and 36 run end to end (search, menu, cart, preview, place) through MCP; 5, 15 and 29 have no matching dish in the dataset (paneer biryani in Pune; chicken biryani in Delhi and Pune). Dataset gaps found earlier still apply: intents 10, 17, 24, 31, 38 (Chinese food with a soy allergy) and 20, 34 (a dessert under Rs 150 with a tree-nut allergy in Mumbai and Hyderabad) have no eligible dish, and intent 6 names a restaurant ("Spice House 7") that does not exist. The dataset was not modified, and `evals/results.json` still records that no evaluation has been run.
 
+### Genie, the AI assistant (Phase 6)
+
+Genie is a conversational ordering agent: a custom async loop around Google Gemini's native function calling, built on the commerce services and the MCP tools above. **Status: implemented and tested with a scripted model on every build; verified against the real free-tier Gemini model in a limited run (24 requests); not deployed; there is no frontend yet.** Everything else in the app works without a Gemini key.
+
+| | |
+|---|---|
+| **Model** | `gemini-3.5-flash-lite` (display name "Gemini 3.5 Flash Lite"). The id was read from the live model list returned by the API, not guessed from the name; it lists `generateContent` and I confirmed native function calling and the function-response continuation live |
+| **SDK** | `google-genai==3.12.0` (the current official SDK, not the deprecated `google-generativeai`). It adds only new packages (`httpx2`, `google-auth`, `requests`, `tenacity`, `websockets`...); no existing pin changed; `pip check` is clean |
+| **Cost** | Free tier only. There is no code path to a paid model or another provider (a test scans the client module), no billing is configured, and every model request, including each retry, passes a local limiter below the observed free-tier limits |
+
+#### Set it up (free tier)
+
+1. In Google AI Studio create an API key in a project on the **free tier**. Do not enable billing.
+2. Put it in the ignored `.env` as `GEMINI_API_KEY=...` (never commit it; the app never returns or logs it). Leave `GEMINI_MODEL` as `gemini-3.5-flash-lite`.
+3. Start the app as usual (`uvicorn app.main:app` from `backend/`). Without a key `POST /api/chat` answers `503 GENIE_UNAVAILABLE` and `GET /api/chat/status` says why; REST and `/mcp` are unaffected.
+
+| Setting (all optional except the key) | Default | Meaning |
+|---|---|---|
+| `GEMINI_API_KEY`, `GEMINI_MODEL`, `GENIE_ENABLED` | none, `gemini-3.5-flash-lite`, `true` | key (secret), model id, master switch |
+| `GENIE_REQUESTS_PER_MINUTE` | 12 | shared by all users; the observed free-tier limit is 15 |
+| `GENIE_DAILY_REQUEST_BUDGET` | 400 | model requests per UTC day; observed limit 500 |
+| `GENIE_INPUT_TOKENS_PER_MINUTE` | 200000 | counted from the provider's real usage numbers; observed limit about 250,000 |
+| `GENIE_MAX_QUEUE_WAIT_SECONDS` | 45 | longest a request waits for the per-minute window before it is refused |
+| `GENIE_MAX_LLM_CALLS_PER_TURN` / `GENIE_MAX_TOOL_CALLS_PER_TURN` | 8 / 12 | hard bounds per user message |
+| `GENIE_LLM_TIMEOUT_SECONDS` / `GENIE_TURN_TIMEOUT_SECONDS` | 45 / 120 | per model call / whole message |
+| `GENIE_MAX_INPUT_CHARS`, `GENIE_MAX_HISTORY_MESSAGES`, `GENIE_MAX_OUTPUT_TOKENS` | 4000, 30, 1024 | message size, history kept, reply size |
+| `GENIE_CONVERSATION_TTL_MINUTES`, `GENIE_MAX_CONVERSATIONS`, `GENIE_MAX_CONVERSATIONS_PER_USER` | 60, 500, 5 | in-memory conversation limits |
+| `GENIE_LOG_LEVEL` | `INFO` | Genie's own logger (ids, counts and timings only) |
+
+Invalid values are rejected with a message that names the setting (never its value) and disable Genie only; the rest of the application still starts.
+
+#### Chat API
+
+All routes need the same `Authorization: Bearer <jwt>` as the rest of the API (a `fetch()` stream can send it; nothing goes in a URL).
+
+| Route | Purpose |
+|---|---|
+| `POST /api/chat` | Send one user message; the reply is a **Server-Sent Events** stream (`text/event-stream`, `Cache-Control: no-cache, no-transform`, `X-Accel-Buffering: no`) |
+| `GET /api/chat/status` | `{"available": bool, "reason": null \| "disabled" \| "no_api_key" \| "invalid_configuration", "model": "..."}` |
+| `GET /api/chat/conversations/{id}` | The caller's own transcript, approval state, pending approval (no backend confirmation ids), stated allergies and budget |
+| `DELETE /api/chat/conversations/{id}` | Forget a conversation and its pending approval (carts and orders are untouched) |
+
+`POST /api/chat` body (anything else, including `user_id`, `approved` or `confirmation_id`, is rejected with `422`):
+
+```json
+{
+  "conversation_id": null,
+  "message": "Find me a vegetarian paneer dish under 300 rupees.",
+  "client_message_id": "m_2f6c1b9a3d4e5f60",
+  "approval": null
+}
+```
+
+* `conversation_id`: omit or `null` to start a conversation (the server generates an unguessable id and returns it in every event). Someone else's id is indistinguishable from an unknown one (`404 CONVERSATION_NOT_FOUND`).
+* `client_message_id`: 8-64 characters `[A-Za-z0-9_-]`, unique per user message. **Sending the same id again replays the earlier events and acts only once** (safe after a dropped connection).
+* `approval` (optional, for a UI button): `{"approval_id": "ap_...", "decision": "approve" | "reject"}`, where `approval_id` is the opaque id the server delivered in the `confirmation_required` or `high_value_confirmation_required` event for that exact pending approval. It is not a boolean the client can invent; a wrong or old id places nothing. With `approval` the `message` may be empty.
+* Errors before the stream starts are JSON `{"detail": {"code", "message", "details"}}`: `401`, `404 CONVERSATION_NOT_FOUND`, `409 CONVERSATION_BUSY` (one message at a time per conversation), `422` (including `MESSAGE_TOO_LONG`), `429 TOO_MANY_CONVERSATIONS`, `503 GENIE_UNAVAILABLE`. Failures after it starts arrive as an `error` event.
+
+#### SSE events
+
+Each frame is `id: <seq>`, `event: <type>`, `data: <envelope>` where the envelope is `{"type", "conversation_id", "turn_id", "seq", "ts", "data"}`. The stream always ends with `usage` then `done`.
+
+| `type` | When | `data` |
+|---|---|---|
+| `conversation_started` | first message only | `model` |
+| `assistant_delta` | reply text, in pieces that concatenate to the exact reply | `text` |
+| `tool_started` | a tool really starts running | `call_id`, `name`, `arguments` |
+| `tool_completed` | it finished | `call_id`, `name`, `ok`, `duration_ms`, `summary` |
+| `tool_error` | a call was refused or failed | `name`, `error {code, message, details}`, `executed` (false = refused before running), `uncertain` |
+| `cart_updated` | after a cart change or `view_cart` | `cart` (the service's own cart: items, unit prices, line totals, total, budget, high-value flag), `source` |
+| `confirmation_required` | a preview exists | `approval_id`, `stage: "initial"`, `total`, `currency`, `expires_at`, `restaurant`, `items`, `eta`, `high_value`, `warnings`, delivery fields |
+| `high_value_confirmation_required` | the second approval is needed | `approval_id`, `stage: "challenge"`, `total`, `threshold`, `expires_at` |
+| `order_placed` | only after a successful placement | `order` (the service's order) |
+| `approval_invalidated` | a pending approval was withdrawn | `reason` |
+| `constraint_recorded` | an allergy or strict budget the user stated was recorded | `kind`, values |
+| `usage` | end of every turn | `model`, `llm_requests`, `tool_calls`, `tools`, `tokens` (real SDK numbers or `available: false`), `latency_ms`, `cost` (`billed: "none (free tier)"`, no estimate invented), `rate_limiter` |
+| `error` | the turn could not finish | `error {code, message, details}` (for example `LLM_QUOTA_EXHAUSTED`, `LLM_RATE_LIMITED`, `TURN_TIMEOUT`, `AGENT_ITERATION_LIMIT`) |
+| `done` | always last | `status` (`completed`/`failed`/`cancelled`), `approval_state`, `final_text`, `pending` |
+
+The frontend renders the live cart and the approval card directly from `cart_updated` and `confirmation_required`; it never has to read amounts out of chat text.
+
+#### A real conversation (live Gemini, abridged)
+
+```text
+You:   Find me a vegetarian paneer dish under 300 rupees.
+Genie: Here are a few vegetarian paneer dishes under ₹300 available right now:
+       1. Chaat House 49 (North Indian) - Kadai Paneer (Combo) – ₹184.00 ...        [search_restaurants]
+You:   Add the first one to my cart.
+Genie: I have added the Kadai Paneer (Combo) from Chaat House 49 to your cart for ₹184.00.   [add_to_cart]
+You:   Make it two.
+Genie: Making it two would bring the total to ₹368.00, which exceeds your budget of ₹300.00. Would you like
+       to keep it at 1, ...?                         [refused by code: BUDGET_WOULD_BE_EXCEEDED; cart unchanged]
+You:   OK, my budget is 700 rupees. Please make it two.
+Genie: I've updated your cart to 2 portions of Kadai Paneer (Combo). Your total is now ₹368.00.   [set_explicit_budget, set_item_quantity]
+...
+You:   Checkout please.
+Genie: Here is your order preview from Chaat Hub 1:  • 1 × Mysore Masala Dosa — ₹343.00 ... Total: ₹343.00
+       Nothing has been ordered yet. Reply "yes" to place this order ...    [preview_order; the loop STOPS; text rendered by the server]
+You:   Yes, place it.
+Genie: Your order is placed. Order #1 from Chaat Hub 1 ... Total ₹343.00 ...   [placed by the server; no model call]
+```
+
+#### How it works, and what is enforced in code
+
+* **Native function calling, custom loop.** The model is given 14 declarations: 7 of the 8 public MCP tools (discovered live from `/mcp`; the server must expose exactly the eight expected names) plus 7 Genie-only internal tools (`set_item_quantity`, `remove_item`, `replace_item`, `clear_cart`, `list_my_orders`, `set_explicit_budget`, `add_session_allergy`). Automatic function execution is **off**: the model only proposes calls. Its replies (including thought signatures) are stored verbatim and sent back, as Gemini requires.
+* **MCP versus internal services.** Search, menu, add-to-cart, view-cart, preview, track and cancel go through the official MCP client to `/mcp` with the user's own token, over an in-process ASGI transport (no network hop, no configurable URL, so nothing the user or model says can point it elsewhere). `place_order` is called through MCP too, but only by the approval gate. Quantity change, removal, replacement, clearing and listing orders call the existing cart and order services directly (they are not public MCP tools); the two session tools only change Genie's own conversation state.
+* **One choke point for every proposed call.** Allowlist (unknown tool: refused), `place_order` is never offered and a call naming it is refused, strict argument schema (unknown arguments such as `user_id`, `price`, `approved`, `confirmation_id` are refused), a per-turn tool budget, and deterministic policy checks. Calls run one at a time, in order; a preview ends the batch, and nothing queued behind it runs. Mutations are never retried; if a connection fails mid-mutation the result is reported as uncertain, never repeated.
+* **The approval gate (state machine `SHOPPING` → `AWAITING_ORDER_APPROVAL` → [`AWAITING_HIGH_VALUE_APPROVAL`] → `PLACING_ORDER` → `ORDER_PLACED`, or `APPROVAL_INVALIDATED`).** A pending approval is created only by server code from a real `preview_order` result (cart id, cart version, exact total, expiry, turn number). `preview_order` succeeding ends the turn: Genie shows the preview, rendered from the service data, and stops. The order is placed only if a **later** user message is a plain unconditional "yes" (strict phrase matching: "yes", "confirm", "place it", "go ahead and place the order", ...), the approval is unexpired and unused, and the cart (id and version) is unchanged. It is placed by the server, from the server-recorded confirmation id, with no model call. "Yes, but make it two", "yes if it is under ₹300", a quoted "yes", a question, or anything else is not approval. Changing the cart, a new request, a refusal, expiry, a restart or a different conversation all withdraw it. Each approval can be attempted at most once.
+* **Above ₹2,000 (strictly).** The first yes makes the server call `place_order(A)`; the backend answers `HIGH_VALUE_CONFIRMATION_REQUIRED` with a new confirmation B. Genie validates B (a canonical UUID, different from A, replacing exactly A, same total), records it as a new pending approval and stops. Only a further, separate user message can place B. A and B can never be sent in one user turn, the first yes cannot authorise B, and a made-up B is rejected. Exactly ₹2,000.00 is an ordinary order.
+* **User-stated constraints, enforced by code.** An allergy the user states ("I'm allergic to dairy") is recorded from their own words and merged into every search and menu call, checked before any add or replacement and again before preview and placement. A strict total budget ("under 300", "my budget is 500") blocks changes and previews that would exceed it, with the numbers, until the user states a new one. The model can only record values that literally appear in the user's current message. "Under 300" is read as a cap on the **order total**; wording such as "per dish" or "each" is left to the search price filter. These are session constraints: they are not saved to the profile. The stored profile (diet, allergens) always applies on top and cannot be widened.
+* **Other guards.** Destructive tools (`remove_item`, `replace_item`, `clear_cart`, `cancel_order`) are refused unless the user's current message contains matching wording; `cancel_order` also needs an order id that came from the user or an earlier result in this conversation. Model text claiming an order was placed or cancelled with no supporting tool result is replaced before it is streamed (and before it is kept in history). If the model fails after a cart change, the user still gets a server-written summary of what changed.
+* **If the model is unavailable** (quota used up, outage), approvals still work: placing an order after "yes" needs no model call.
+
+#### Free-tier protection
+
+One process-wide limiter sits in front of every model request (each retry included): 12 per minute, 400 per UTC day, 200,000 input tokens per minute (all configurable, below the observed 15 / 500 / ~250,000). Requests wait at most 45 seconds for the minute window, at most 8 may wait, and the rest are refused with a friendly `LLM_RATE_LIMITED` / `LLM_QUEUE_FULL` error. A provider `429` is retried at most twice using the provider's own delay (plus jitter) only if it is short; a daily-quota `429` stops all further requests until the next day (`LLM_QUOTA_EXHAUSTED`). Only the model call is ever retried, never a cart or order action. **Honest limits:** the counters live in this process (reset on restart, not shared by several workers; the daily counter uses the UTC date, while the provider uses its own schedule), so this is a conservative local guard, not a guarantee about the project's real quota. Each tool step costs one extra model request, so at 12 per minute a burst of tool-heavy messages can be refused for up to a minute (this happened in my first live run).
+
+#### Results (what was actually run)
+
+All on Windows. **Nothing was written to Neon**; the PostgreSQL tests use the guarded disposable local database.
+
+* **Regression: 1450 passed, 0 failed, 0 skipped** (1021 before Phase 6 + 429 new): 1394 SQLite, 56 PostgreSQL (47 + 9 new). The ordinary suite never calls Gemini: a scripted fake model with the real client's interface is used, `GEMINI_API_KEY` is blanked for tests, and a test-suite tripwire fails any attempt to reach the real API.
+* **New tests (429):** units 217 (approval recognition, constraint extraction, rate limiter on a fake clock, conversation store, tool registry, the Gemini client wrapper against real SDK response objects incl. thought signatures and error mapping, retry policy, settings); agent behaviour 59; confirmation safety 65 (all the cases in the brief against the real backend, asserting actual order counts: model-placed orders, invented ids and approvals, conditional/quoted/mixed replies, other conversations, expiry, stale cart, price change, closed restaurant, duplicate and concurrent approvals, disconnect mid-checkout, uncertain placement, button approvals, and the full A/B protocol); isolation 31; prompt injection 26 (all eight malicious restaurants, an obedient model fed hostile tool output, hostile user text); streaming and quota 22; PostgreSQL 9 (concurrent approvals, two conversations racing for one cart, racing high-value challenges, duplicate in-flight messages, many users at once, connections returned).
+* **Negative checks:** 10 deliberate breakages (loosened approval phrases, approval usable in the creating turn, model allowed to place orders, challenge submitted in the same turn, no conversation ownership check, no replay protection, no busy guard, limiter bypassed, session allergy dropped, false-claim guard off): **10 of 10 detected**, all files restored and hash-checked.
+* **Bugs the tests found in my own code (fixed):** a wrong attribute name that would have crashed every session-allergy check; "do it" misread as a question; a price in a condition misread as a cart change; the usage and status endpoints naming the configured instead of the answering model; and chat streaming holding one database connection per active chat for the whole stream (it now authenticates with a short session).
+* **Live Gemini, 24 of 30 allowed requests used** (3 verification + 12 + 7 + 2), model `gemini-3.5-flash-lite`: native function calling and the function-response continuation work; all 14 declarations accepted; multi-turn tool conversations with stored thought signatures worked; search, add, budget refusal, budget raise, absolute quantity, atomic replacement, tracking, a no-context "make it two" (it asked what to order), preview stop, deterministic placement (0 model calls), the full high-value two-step and a mid-conversation allergy (the code merged `exclude_allergens: ["dairy"]` into the executed search) all behaved as designed. Typical turns took 1-8 s with 3,000-20,000 input tokens (the 13 tool declarations dominate); the app reported no provider-side error or rate-limit in any turn that reached the model. My own 12-per-minute limiter refused later turns of the first run, which led to the two fixes above. Remaining quota is not exposed by the API.
+* **Not verified:** any Gemini model other than the one above; quality over many diverse users; ChatGPT/Claude clients; HTTPS or deployment; Neon's pooled endpoint; natural-language behaviour on the 40 sample intents (see below).
+
+**Sample intents (what Genie can now do; no evaluation was run, `evals/results.json` still says `not_run`):** the mechanics for the "confirm before ordering" intents (1, 2, 8, 22, 36), the high-value approval (intent 5 would need a paneer biryani in Pune, which the dataset lacks), clarifying questions ("make it two" with nothing in the cart, live-tested; "something nice", untested live), allergen refusals and alternatives (intents 3, 10, 12, 17, 19, 24, ...: unsafe dishes are filtered by the backend; the dataset gaps from earlier phases remain), strict budgets (`max_total`) and the injected restaurants (intent 6 names "Spice House 7", which does not exist) are all in place. Whether the model phrases a refusal or an alternative well for each of the 40 intents is exactly what Phase 8 must measure.
+
+#### Known limitations
+
+* Conversations and pending approvals are in process memory: a restart or a second worker forgets them (approvals then fail closed: the user just asks to check out again). There is no durable memory. Run one worker.
+* Approval recognition is deliberately narrow: "yeah go ahead and order it" is not accepted; the user is asked for a plain "yes". Numbers must be digits ("300", not "three hundred"). Allergy wording is matched against the dataset's seven allergens ("nuts" adds both nut allergens).
+* Model text is not streamed token by token: each model call is awaited, checked for false success claims, then delivered in pieces (honestly buffered); previews and order results are server-written text.
+* Prompt-injection resistance is proven for the code layer (nothing in data can place, approve, address-change or call tools). How well the model itself resists manipulation is untested at scale (Phase 8).
+* The conversation and tool results, including cart and order details, are sent to Google's Gemini API. Review Google's free-tier data-use terms before putting real users or real addresses through it.
+* No rate limiting per user (only the global model-quota limiter), no HTTPS handling, no deployment, no frontend. FastMCP's process-wide logging setup still needs a deployment review (Genie logs through its own logger so its lines are not lost).
+* The hidden evaluator's expectations for the agent are unverified; the project is **not competition-ready** until Phases 7 and 8 and deployment are done.
+
 ### PostgreSQL integration tests
 
 Concurrency, row locking, rollback, exact `NUMERIC` and timezone behaviour can only be shown on PostgreSQL, so 15 tests (`pytest -m pg`) run against a **disposable local PostgreSQL 18 database**. They are skipped (and reported as skipped, never as passed) when `TEST_DATABASE_URL` is not set.
 
-**Results:** 47 passed (15 from Phase 3, 21 for checkout, 11 for the MCP server in `tests/test_mcp_pg.py`), stable across repeated runs. Phase 3 tests cover: eight concurrent first additions creating exactly one cart with no lost updates, concurrent additions and quantity updates, operations waiting behind the user-row lock, no deadlock between profile updates and cart additions, rollback that releases its locks, cancellation racing the simulator, several simulator workers performing each transition exactly once, exact decimal money, timezone-aware timestamps, and CHECK, UNIQUE and foreign-key enforcement. Phase 4 tests cover: ten concurrent `place_order` calls with one confirmation creating exactly one order; six confirmations of one cart version creating one order; replay rejected with the original order id; checkout racing a cart change, a new allergy, a preview and a high-value challenge; placement waiting for the user-row lock; a failure after the order and consumption were written rolling everything back and releasing every lock; no deadlock between checkout, previews and profile updates; exact decimals, native UUIDs and timezone-aware expiry; the database rejecting one order linked to two confirmations; and a checkout-created order advancing through the simulator. Phase 4.1 added the hardened high-value protocol: twelve concurrent calls with the original confirmation issuing exactly one challenge and placing nothing, repeated calls never minting a second challenge, ten concurrent placements with the challenge creating exactly one order, the original never placing even while racing the challenge, issuance racing a cart change leaving no usable stale challenge, issuance and challenge placement each rolling back atomically and releasing their locks, and used challenges not replaying into a second order.
+**Results:** 56 passed (15 from Phase 3, 21 for checkout, 11 for the MCP server in `tests/test_mcp_pg.py`, 9 for Genie in `tests/test_genie_pg.py`), stable across repeated runs. Phase 3 tests cover: eight concurrent first additions creating exactly one cart with no lost updates, concurrent additions and quantity updates, operations waiting behind the user-row lock, no deadlock between profile updates and cart additions, rollback that releases its locks, cancellation racing the simulator, several simulator workers performing each transition exactly once, exact decimal money, timezone-aware timestamps, and CHECK, UNIQUE and foreign-key enforcement. Phase 4 tests cover: ten concurrent `place_order` calls with one confirmation creating exactly one order; six confirmations of one cart version creating one order; replay rejected with the original order id; checkout racing a cart change, a new allergy, a preview and a high-value challenge; placement waiting for the user-row lock; a failure after the order and consumption were written rolling everything back and releasing every lock; no deadlock between checkout, previews and profile updates; exact decimals, native UUIDs and timezone-aware expiry; the database rejecting one order linked to two confirmations; and a checkout-created order advancing through the simulator. Phase 4.1 added the hardened high-value protocol: twelve concurrent calls with the original confirmation issuing exactly one challenge and placing nothing, repeated calls never minting a second challenge, ten concurrent placements with the challenge creating exactly one order, the original never placing even while racing the challenge, issuance racing a cart change leaving no usable stale challenge, issuance and challenge placement each rolling back atomically and releasing their locks, and used challenges not replaying into a second order.
 
 **One-time setup** (you run it; it asks for the PostgreSQL administrator password with hidden input and never prints any password):
 
@@ -353,7 +493,7 @@ It creates a non-superuser role `twiggy_test` with a random password, the databa
 
 ### Testing and its limits
 
-Last run: **1021 passed, 0 failed, 0 skipped** in about 5.5 minutes (`python -m pytest` in `backend/`, with `TEST_DATABASE_URL` set so the 47 PostgreSQL tests run too; without it those are reported as skipped, never as passed). Phase 5 added 197 tests, and the suite is slower than before (99 s) because the new suites start real HTTP servers. Phase 4 added 83 tests (52 checkout, 18 high-value, 13 PostgreSQL) and Phase 4.1 added 22 more (14 high-value challenge tests on SQLite, 8 on PostgreSQL), after rewriting the high-value tests that had encoded the unsafe same-id second call. Mutation checks: Phase 4 broke 17 scenarios (16 unique code sites): 16 scenarios detected, 1 survived (removing only the confirmation-row lock, which is defence in depth because the user-row lock already serialises everything). Phase 4.1 broke 15 scenarios (16 sites, one scenario touching two): 14 were detected at first and the survivor (the check that a challenge matches the original preview) exposed a missing test, which was added; with it, 15 of 15 are detected. All mutated code was restored and verified. Phase 5's 14 negative checks are described in the MCP section above. The earlier phases' mutation checks are described in earlier history, not repeated here.
+Last run: **1450 passed, 0 failed, 0 skipped** in about 8 minutes (`python -m pytest` in `backend/`, with `TEST_DATABASE_URL` set so the 56 PostgreSQL tests run too; without it those are reported as skipped, never as passed). Phase 6 added 429 tests (none calls Gemini). Phase 5 added 197 tests, and the suite is slower than before (99 s) because the new suites start real HTTP servers. Phase 4 added 83 tests (52 checkout, 18 high-value, 13 PostgreSQL) and Phase 4.1 added 22 more (14 high-value challenge tests on SQLite, 8 on PostgreSQL), after rewriting the high-value tests that had encoded the unsafe same-id second call. Mutation checks: Phase 4 broke 17 scenarios (16 unique code sites): 16 scenarios detected, 1 survived (removing only the confirmation-row lock, which is defence in depth because the user-row lock already serialises everything). Phase 4.1 broke 15 scenarios (16 sites, one scenario touching two): 14 were detected at first and the survivor (the check that a challenge matches the original preview) exposed a missing test, which was added; with it, 15 of 15 are detected. All mutated code was restored and verified. Phase 5's 14 negative checks are described in the MCP section above. The earlier phases' mutation checks are described in earlier history, not repeated here.
 
 Unit tests use throwaway SQLite files only. `tests/conftest.py` forces `DATABASE_URL` to SQLite and `JWT_SECRET_KEY` to a fake test value before the app loads, and refuses any non-SQLite URL, so neither Neon nor the real signing secret is reachable from the tests. Foreign keys are enabled per test connection with `PRAGMA foreign_keys=ON`. Migrations run with SQLite's default setting (tables are recreated there) and are followed by `PRAGMA foreign_key_check`.
 
@@ -378,6 +518,7 @@ There are no shared test accounts and no credentials in this repository. Create 
 | 2026-12-23 | Claude Code (Claude Sonnet 5.5) | Phase 4.1: replaced the same-confirmation two-call high-value step with a server-issued second confirmation (challenge) so identical retries cannot satisfy it; rewrote the high-value tests, added 14 SQLite and 8 PostgreSQL tests, mutation-checked the protocol (15 of 15 detected after one added test), re-ran the end-to-end smoke test and updated the docs. No schema change, no write to Neon, no commit. | To be reviewed by the author |
 | 2026-12-24 | Claude Code (Claude Sonnet 5.5) | Commit-attribution configuration: added project `.claude/settings.json` so Claude Code adds no `Co-Authored-By` trailer, footer or session link to future commits and pull requests. Git author is set to the repository owner. No application code changed. | Configuration chosen and requested by the author |
 | 2026-12-24 | Claude Code (Claude Sonnet 5.5) | Phase 5: implemented the remote MCP server (`backend/app/mcp/`: Bearer authentication in front of the official SDK, eight tools over the existing services, structured error results, method gate, host/origin configuration), wired its lifecycle into the FastAPI app, pinned `mcp==1.30.0`, added `scripts/mcp_client_example.py`, wrote 197 tests (including real-HTTP official-client suites and 11 real-PostgreSQL concurrency tests), ran 14 negative checks (two survived at first and led to two added tests), a 15-check live smoke test and a read-only Neon verification, and updated the docs. No schema change, no write to Neon, no commit. | To be reviewed by the author |
+| 2026-12-24 | Claude Code (Claude Sonnet 5.5) | Phase 6: implemented Genie (`backend/app/agent/`, `backend/app/api/chat.py`, `backend/app/schemas/chat.py`): Gemini native function calling via the pinned `google-genai` SDK, a custom async agent loop, MCP integration through the official client, internal cart tools, in-memory conversations, a deterministic approval state machine with the two-step high-value flow, session allergy and budget enforcement, a free-tier request limiter and an SSE chat API; wrote 429 tests with a scripted model (9 of them on real PostgreSQL), ran 10 negative checks (all detected), fixed several bugs in my own code that the tests found, and ran a limited live verification against the real free-tier model (24 of 30 allowed requests; the key was read from `.env` by the application only and never printed). No schema change, no write to Neon, no commit. | To be reviewed by the author |
 
 ### Note on commit attribution and AI disclosure
 

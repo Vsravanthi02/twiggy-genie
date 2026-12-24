@@ -1,6 +1,8 @@
 """Application settings read from the environment (and the root .env file for local development)."""
 import math
 import os
+import re
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -185,3 +187,96 @@ def get_mcp_allowed_origins() -> list[str]:
     if any(not o.startswith(("http://", "https://")) for o in origins):
         raise RuntimeError("MCP_ALLOWED_ORIGINS entries must be full origins such as https://app.example.com.")
     return [*_LOCAL_MCP_ORIGINS, *origins]
+
+
+# ---- Genie agent settings (Phase 6) --------------------------------------------------------------------------
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"  # exact API id, verified against the live model list (display name "Gemini 3.5 Flash Lite")
+
+
+def _bounded_int(name: str, default: int, low: int, high: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise RuntimeError(f"{name} must be a whole number.") from None
+    if not low <= value <= high:
+        raise RuntimeError(f"{name} must be between {low} and {high}.")
+    return value
+
+
+def _bool_setting(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise RuntimeError(f"{name} must be true or false.")
+
+
+def get_gemini_api_key() -> str:
+    """The Gemini key, or "" when absent. It is only ever read here; never log or return it to a client."""
+    return os.environ.get("GEMINI_API_KEY", "").strip()
+
+
+def get_gemini_model() -> str:
+    model = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,80}", model):
+        raise RuntimeError("GEMINI_MODEL must be a plain model id such as gemini-3.5-flash-lite (no 'models/' prefix).")
+    return model
+
+
+@dataclass(frozen=True)
+class GenieSettings:
+    enabled: bool
+    api_key_present: bool
+    model: str
+    max_llm_calls_per_turn: int
+    max_tool_calls_per_turn: int
+    max_input_chars: int
+    max_history_messages: int
+    llm_timeout_seconds: int
+    turn_timeout_seconds: int
+    requests_per_minute: int
+    daily_request_budget: int
+    input_tokens_per_minute: int
+    max_output_tokens: int
+    conversation_ttl_minutes: int
+    max_conversations: int
+    max_conversations_per_user: int
+    max_queue_wait_seconds: int
+    log_level: str
+
+    @property
+    def available(self) -> bool:
+        return self.enabled and self.api_key_present
+
+
+def get_genie_settings() -> GenieSettings:
+    """Validated Genie settings. Raises RuntimeError (naming only the setting) for a bad value; a missing key is NOT an error."""
+    level = os.environ.get("GENIE_LOG_LEVEL", "INFO").strip().upper()
+    if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
+        raise RuntimeError("GENIE_LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR.")
+    return GenieSettings(
+        enabled=_bool_setting("GENIE_ENABLED", True),
+        api_key_present=bool(get_gemini_api_key()),
+        model=get_gemini_model(),
+        max_llm_calls_per_turn=_bounded_int("GENIE_MAX_LLM_CALLS_PER_TURN", 8, 1, 20),
+        max_tool_calls_per_turn=_bounded_int("GENIE_MAX_TOOL_CALLS_PER_TURN", 12, 1, 40),
+        max_input_chars=_bounded_int("GENIE_MAX_INPUT_CHARS", 4000, 50, 20000),
+        max_history_messages=_bounded_int("GENIE_MAX_HISTORY_MESSAGES", 30, 4, 200),
+        llm_timeout_seconds=_bounded_int("GENIE_LLM_TIMEOUT_SECONDS", 45, 5, 300),
+        turn_timeout_seconds=_bounded_int("GENIE_TURN_TIMEOUT_SECONDS", 120, 10, 900),
+        requests_per_minute=_bounded_int("GENIE_REQUESTS_PER_MINUTE", 12, 1, 1000),
+        daily_request_budget=_bounded_int("GENIE_DAILY_REQUEST_BUDGET", 400, 1, 100000),
+        input_tokens_per_minute=_bounded_int("GENIE_INPUT_TOKENS_PER_MINUTE", 200000, 1000, 10000000),
+        max_output_tokens=_bounded_int("GENIE_MAX_OUTPUT_TOKENS", 1024, 64, 8192),
+        conversation_ttl_minutes=_bounded_int("GENIE_CONVERSATION_TTL_MINUTES", 60, 1, 1440),
+        max_conversations=_bounded_int("GENIE_MAX_CONVERSATIONS", 500, 1, 100000),
+        max_conversations_per_user=_bounded_int("GENIE_MAX_CONVERSATIONS_PER_USER", 5, 1, 100),
+        max_queue_wait_seconds=_bounded_int("GENIE_MAX_QUEUE_WAIT_SECONDS", 45, 1, 120),
+        log_level=level,
+    )

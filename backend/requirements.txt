@@ -20,3 +20,7 @@ httpx==0.29.0  # used by FastAPI's TestClient in the test suite
 mcp==1.30.0
 anyio==4.16.0        # imported directly (worker-thread execution of the synchronous services)
 jsonschema==4.26.0   # used by the MCP tests to validate tool schemas (also a dependency of mcp)
+
+# Genie agent (Phase 6). Official Google Gen AI SDK (NOT the deprecated google-generativeai). 3.12.0 needs Python >= 3.11 and brings
+# httpx2, google-auth, requests, tenacity, websockets (all new packages: no existing pin changed; `pip check` is clean).
+google-genai==3.12.0

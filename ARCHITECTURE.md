@@ -22,8 +22,8 @@ flowchart LR
 - **Commerce API** (`backend/app/api`, `services`, `models`): restaurants, menus, carts, orders; `POST /api/eval/token`.
 - **Auth** (`backend/app/auth`): password hashing, JWT issue/verify, per-user bearer dependency shared by REST and MCP.
 - **MCP server** (`backend/app/mcp`, implemented in Phase 5): Bearer authentication in front of the official SDK, the eight typed tools as thin wrappers over services, structured errors; see "MCP server (implemented in Phase 5)" below.
-- **Agent** (`backend/app/agent`): async Gemini tool-calling loop; emits SSE events (text, tool call, tool result).
-- **Guardrails** (`backend/app/guardrails`): validate input, tool arguments and outputs.
+- **Agent** (`backend/app/agent`, implemented in Phase 6): async Gemini tool-calling loop with a deterministic approval gate; emits SSE events (text, tool calls, cart, confirmations, usage); see "Genie agent (implemented in Phase 6)" below.
+- **Guardrails** (`backend/app/guardrails`, plus the agent's own checks in `backend/app/agent`): deterministic diet and allergen checks used by the services; the agent adds an allowlist, argument schemas, the approval gate and the stated-constraint checks.
 - **Simulator** (`backend/app/simulator`): advances order status over time.
 - **Frontend** (`frontend`): chat, visible tool calls, live cart panel.
 
@@ -244,12 +244,99 @@ Responses are the services' own Pydantic models, so the REST and MCP shapes are 
 - Stateless JSON means no resumable streams and no server notifications.
 - No OAuth: the competition's per-user Bearer token is the whole scheme. There is no rate limiting (and `/api/eval/token` is public), no purge of old confirmations, no HTTPS handling in the app (terminate TLS in front of it), and nothing has been deployed.
 
+## Genie agent (implemented in Phase 6; no schema change)
+
+Genie is the conversational layer: it turns a user's words into proposed tool calls, but **code, not the model, decides what actually runs, what the user sees about money, and when an order may be placed.** It lives in `backend/app/agent/` with a thin FastAPI route in `backend/app/api/chat.py`. It adds no table and no migration (conversations are in memory).
+
+```mermaid
+flowchart LR
+    U([User / frontend]) -- "POST /api/chat<br/>Bearer JWT" --> API[chat route<br/>auth, validation, dedupe, single-flight]
+    API -- "spawn task" --> T[GenieTurn<br/>orchestrator]
+    T --> G{Approval gate<br/>plain yes?}
+    G -- "yes, valid pending" --> P[Deterministic placement<br/>no model call]
+    G -- "otherwise" --> L[Model loop]
+    L --> LLM[GovernedLlm<br/>rate limiter + bounded retry]
+    LLM --> Gem[(Gemini<br/>native function calling)]
+    L --> X[ToolExecutor<br/>allowlist, schema, policy]
+    X -- "public tools, user's token" --> MCP[/mcp via official client<br/>in-process ASGI/]
+    X -- "internal tools" --> Svc[Cart / order services]
+    P --> MCP
+    MCP --> Svc2[Existing services and guardrails]
+    Svc --> DB[(PostgreSQL)]
+    Svc2 --> DB
+    T -- "events" --> S[EventSink]
+    S -- "SSE" --> U
+```
+
+**Modules.** `llm_client` (provider interface, Gemini client, governed wrapper), `rate_limiter`, `tool_registry` (the allowlist and schemas), `tool_executor` (the one choke point, plus the MCP connection), `confirmation_gate` (approval recognition and state transitions), `constraints` (stated allergies/budget, destructive-intent wording, false-claim guard), `conversation` (state and bounded store), `orchestrator` (the turn), `prompts` (system prompt and server-written texts), `streaming` (SSE), `runtime` (process-wide objects), `errors`.
+
+**The turn loop.**
+
+1. The route authenticates with the existing JWT using a database session that is closed *before* streaming starts (so a chat holds no connection while it waits for a model), checks conversation ownership, deduplicates by `client_message_id`, takes the conversation's single-flight flag (a boolean checked and set with no `await` in between) and starts the turn as its own task.
+2. The turn records allergies and a strict budget the user stated, then asks the **approval gate** what the message means. A plain yes on a valid pending approval is handled by `_place` immediately (no model). A refusal, a re-ask, or an invalid approval gets a server-written reply.
+3. Otherwise the model loop runs (at most 8 model calls): the model receives the system prompt, the bounded history and 14 tool declarations (7 public MCP tools, 7 internal). It answers with text or proposes calls. Proposed calls go through the executor one at a time; their results are returned to the model as function responses; a successful `preview_order` is a **confirmation boundary** that ends the loop (the preview text is rendered from the service data, nothing queued behind it runs). Final text passes the false-claim guard before it is streamed.
+4. Every turn ends with `usage` and `done`, in a `finally`, whatever happened. History is only ever stored as structurally valid user/model sequences (a failure stores a plain pair, never half a tool exchange).
+
+**MCP integration and tool mapping.**
+
+| Tool | Offered to the model | Runs through | Notes |
+|---|---|---|---|
+| `search_restaurants`, `get_menu` | yes | MCP, user's token | results capped at 10; stated allergies are merged into `exclude_allergens` by code |
+| `add_to_cart` | yes | MCP | session allergy and budget pre-check first |
+| `view_cart`, `track_order` | yes | MCP | read-only |
+| `preview_order` | yes | MCP | session constraints re-checked first; success = confirmation boundary |
+| `cancel_order` | yes | MCP | needs cancel wording and an order id from the user or an earlier result |
+| `place_order` | **no** | MCP, **only from the approval gate** | the confirmation id comes from server state, never from the model |
+| `set_item_quantity`, `remove_item`, `replace_item`, `clear_cart`, `list_my_orders` | yes | existing services, called directly in a worker thread with their own session | Genie-only; not public MCP tools; the services' guardrails, ownership and atomic replacement apply unchanged |
+| `set_explicit_budget`, `add_session_allergy` | yes | conversation state | the value must literally appear in the user's current message |
+
+*Why MCP is reached in-process.* Genie uses the official MCP client over `httpx.ASGITransport` pointed at the application itself, with the user's own Bearer token (the real authentication, tool schemas and error format are exercised on every call). There is no network hop, no port or URL to configure, and no setting a user or model can influence, so there is no SSRF surface and no self-request deadlock (the tools run in worker threads, the event loop is never blocked). One MCP session is opened lazily per turn by the turn's own task and always closed there. The trade-off is that Genie and the server must be one process; splitting them later needs a configured, allow-listed URL. The tool list is discovered once per process and refused unless it is exactly the eight expected names.
+
+**Conversation state.** In memory, per user, bounded: unguessable ids, TTL (60 min), caps (500 total, 5 per user; only a user's *own* oldest idle conversation is ever evicted, others are never evicted to make room), history trimmed in whole turns, ownership re-checked on every lookup with one identical error for "unknown" and "not yours". Held: provider-native history (thought signatures intact), a plain transcript, the approval state and pending approval, a strict total budget, session allergies, known order ids, and the last 20 processed `client_message_id`s with their events (replayed, never re-executed). Never held: the bearer token, credentials, or the backend's confirmation ids in anything client-visible. The database stays authoritative for cart, prices, orders and the profile; model statements are never treated as facts. **Limits:** a restart or a second worker forgets everything and pending approvals fail closed; the per-user mutation lock and the busy flags are process-local, so correctness across workers relies on the database's own single-use and locking guarantees (tested on PostgreSQL), not on them.
+
+**The approval state machine.**
+
+```mermaid
+stateDiagram-v2
+    [*] --> SHOPPING
+    SHOPPING --> AWAITING_ORDER_APPROVAL: preview_order succeeded (turn N)
+    AWAITING_ORDER_APPROVAL --> PLACING_ORDER: plain yes in a LATER turn, cart unchanged
+    AWAITING_ORDER_APPROVAL --> AWAITING_HIGH_VALUE_APPROVAL: backend demands a second confirmation (total above 2000)
+    AWAITING_HIGH_VALUE_APPROVAL --> PLACING_ORDER: plain yes in a LATER turn
+    PLACING_ORDER --> ORDER_PLACED: order created
+    PLACING_ORDER --> APPROVAL_INVALIDATED: backend refused (expired, stale, price, allergy...)
+    AWAITING_ORDER_APPROVAL --> APPROVAL_INVALIDATED: refusal, new request, cart change, expiry
+    AWAITING_HIGH_VALUE_APPROVAL --> APPROVAL_INVALIDATED: same
+    APPROVAL_INVALIDATED --> AWAITING_ORDER_APPROVAL: a new preview
+    ORDER_PLACED --> AWAITING_ORDER_APPROVAL: a new preview
+```
+
+Created only by `record_preview` / `record_challenge` from real service results; the model cannot write it. Preconditions for placing (all checked in code): a pending approval exists and belongs to this user and conversation; it was created in an *earlier* turn than the message being processed; it has not been attempted (the flag is set *before* calling the backend, so it can never be used twice whatever happens next); it is not within 5 s of expiry; the message is a plain, unconditional yes (or a button naming this exact `approval_id`); the cart's id and version still match (checked through `view_cart`); the user's stated allergies and budget still hold. Then the backend re-validates everything itself and consumes the confirmation atomically. The challenge `B` is accepted only if it is a canonical UUID, differs from `A`, declares that it replaces exactly `A` and carries the same total. If the connection fails while placing, the outcome is *uncertain*: Genie compares the user's order count before and after and reports what the database shows; it never retries.
+
+**Security trust boundaries.** *Untrusted:* user text, model output, tool results, restaurant and dish text, tool arguments, `client_message_id`, `approval_id`. *Trusted only after validation:* the Bearer token (as a user id, re-read per request), service results (as data, never as instructions). *Server-only:* the approval state, the confirmation ids, the stated constraints, the token (held for one turn, redacted from events as a last resort). The system prompt is guidance; each rule it states also exists as code (allowlist and strict schemas, the gate, the constraint checks, the destructive-intent wording check, the false-claim guard, the backend's guardrails), and tests run a model that *obeys* hostile instructions to prove the code holds without the prompt. No claim is made that a model cannot be manipulated into saying odd things.
+
+**Rate-limit strategy.** One process-wide `LlmRateLimiter`: sliding minute window for requests and for input tokens (measured from real usage metadata), a UTC-day counter, a bounded waiting queue and a bounded wait. `GovernedLlm` acquires it before *every* attempt, retries only the model call (at most 3 attempts; honours the provider's retry delay when short; stops for the day on a daily-quota 429), and never changes model or provider. Deterministic placement does not use the model, so a spent quota never blocks an approved order. Honest limits: process-local counters (reset on restart, not shared across workers), UTC vs provider reset schedule, and no per-user limit.
+
+**Streaming architecture.** The turn writes events into an `EventSink`; the HTTP response only reads from it. Consequences: a client that disconnects cannot abort a checkout half-way (the turn finishes and its events are kept; retrying the same `client_message_id` replays them, so the user learns the real outcome and nothing runs twice); on disconnect the turn stops before starting any *new* model call or tool and ends as `cancelled`; a keepalive comment is sent while waiting. Model text is **not** streamed token by token: each model call is awaited whole (so the false-claim guard can run before anything is shown) and then released in small pieces; the first token therefore arrives after the first model call (about 1-4 s for this model). Previews, approvals and order results are written by the server from service data, and `order_placed` is emitted only after the service confirmed it.
+
+**Error recovery.** Provider errors map to typed, safe errors (quota, rate limit, queue full, auth, model unavailable, timeout, unavailable, invalid output); anything unexpected becomes a generic `INTERNAL_ERROR` with only the exception type logged. After a failure the conversation stays usable (the busy flag is cleared in a `finally`; the turn has a hard time limit). If the model fails after a cart change succeeded, the user gets a server-written summary of the real cart. If placement succeeds but a later step fails, the order result is still delivered (it is written by the server). A refused or invalidated approval is spent; the user simply asks to check out again.
+
+**Tradeoffs and open items.**
+
+- *Strict approval wording* is safer than flexible wording and costs some convenience ("yeah go ahead" is asked again); a UI button (`approval_id`) removes the issue for the frontend.
+- *Buffered, not token-streamed, text* trades first-token latency for the guarantee that no false success claim is ever shown.
+- *Every tool step costs a model request* (call, then result), so with a 12 per minute limit a burst of tool-heavy messages can be refused for up to a minute. The 14 declarations dominate the input size (about 3,000 tokens per call before any history). Possible later optimisations: shorter tool descriptions, fewer round trips, a higher limit if the provider allows.
+- *In-memory conversations* are simple and fail closed but do not survive a restart or scale to workers; a durable store would need a migration (not approved or built).
+- *Session constraints* (stated allergies, budget) are not persisted to the profile; a changed profile still goes through the existing profile endpoints.
+- *Privacy:* conversation text and tool results (cart, order and delivery details) are sent to the Gemini API; the free tier's data-use terms need review before real users.
+- *Not done in this phase:* frontend, durable memory, per-user model limits, deployment, the full 40-intent evaluation (Phase 8), and any check of model-level injection resistance beyond the code layer.
+
 ## Architecture decisions (all provisional)
 
 1. Business logic lives in `services`; REST and MCP are thin layers over it, so both behave identically.
 2. One bearer-token scheme for REST and MCP (implemented, Phase 5), so every tool call is scoped to a user.
-3. Custom async agent loop rather than an agent framework, to keep the flow explainable.
-4. SSE for streaming (one-directional, simple).
+3. Custom async agent loop rather than an agent framework, to keep the flow explainable (implemented, Phase 6).
+4. SSE for streaming (one-directional, simple; implemented, Phase 6).
 5. Alembic migrations for schema; seed script loads dataset with original IDs.
 6. Deployment: Vercel (frontend) and Render (backend); to be verified.
 

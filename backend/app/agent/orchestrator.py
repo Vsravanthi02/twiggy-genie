@@ -1,0 +1,358 @@
+"""One Genie turn: the custom async agent loop.
+
+    user message
+      -> record constraints the user stated (allergies, strict total budget)
+      -> approval gate: if an order is awaiting approval and this message is a plain yes, place it DETERMINISTICALLY (no model involved)
+      -> otherwise: model call -> proposed tool calls -> tool executor (allowlist, schema, policy) -> results back to the model -> ...
+         until a final answer, a confirmation boundary (preview created: show it and STOP), or a hard limit
+      -> usage and done events
+
+The model only proposes. It never places orders, never sees tokens, and cannot create or change approval state: that is written only by
+server code from real service results. Orders are placed only from `_place`, only for an approval created in an EARLIER turn.
+"""
+import asyncio
+import json
+import logging
+import time
+from datetime import datetime, timezone
+
+from app.agent import confirmation_gate as gate
+from app.agent import constraints, prompts
+from app.agent.conversation import ApprovalState, Conversation, ProcessedTurn
+from app.agent.errors import AgentError, GenieUnavailable
+from app.agent.llm_client import LlmFunctionCall, ToolResponse
+from app.agent.runtime import GenieRuntime
+from app.agent.streaming import EventSink, chunk_text, now_iso
+from app.agent.tool_executor import McpConnection, McpTransportError, ToolExecutor, ToolOutcome, TurnState, error_payload
+from app.agent.tool_registry import McpToolMismatch, Registry, ToolKind
+
+logger = logging.getLogger("twiggy.agent")
+
+FALLBACK_EMPTY = "Sorry, I couldn't come up with an answer to that. Could you rephrase it?"
+ITERATION_LIMIT_TEXT = ("I couldn't finish that within my step limit. Nothing has been placed. Please check your cart, or ask me again in a simpler way.")
+
+
+class GenieTurn:
+    def __init__(self, rt: GenieRuntime, conv: Conversation, *, token: str, message: str, client_message_id: str, approval: dict | None,
+                 entry: ProcessedTurn, sink: EventSink, is_new: bool):
+        self.rt, self.conv, self._token = rt, conv, token
+        self.message, self.client_message_id, self.approval, self.entry, self.sink, self.is_new = message, client_message_id, approval, entry, sink, is_new
+        number, turn_id = conv.next_turn()
+        entry.turn_id = turn_id
+        self.turn = TurnState(number=number, id=turn_id, user_text=message, emit=self.emit, max_tool_calls=rt.settings.max_tool_calls_per_turn)
+        self.mcp = McpConnection(rt.app, token)
+        self.llm_requests = 0
+        self.tokens = {"prompt": 0, "output": 0, "thoughts": 0, "total": 0}
+        self.tokens_known = False
+        self.llm_ms = 0
+        self.started = time.monotonic()
+        self.status = "completed"
+        self.final_text: str | None = None
+        self._turn_contents: list = []
+
+    # ------------------------------------------------------------------------------------------------ events
+    def emit(self, type_: str, **data) -> None:
+        self.conv.event_seq += 1
+        event = {"type": type_, "conversation_id": self.conv.id, "turn_id": self.turn.id, "seq": self.conv.event_seq, "ts": now_iso(), "data": data}
+        text = json.dumps(event, default=str)
+        if self._token in text:  # defence in depth: the bearer token must never leave through an event
+            event = json.loads(text.replace(self._token, "[redacted]"))
+        self.sink.put(event)
+
+    def _say(self, text: str) -> None:
+        self.final_text = text
+        for piece in chunk_text(text):
+            self.emit("assistant_delta", text=piece)
+
+    # ------------------------------------------------------------------------------------------------ entry
+    async def run(self) -> None:
+        conv, rt = self.conv, self.rt
+        try:
+            if self.is_new:
+                self.emit("conversation_started", model=rt.model_name())
+            async with asyncio.timeout(rt.settings.turn_timeout_seconds):
+                await self._run()
+        except TimeoutError:
+            self._fail("TURN_TIMEOUT", "That took too long, so I stopped. Nothing further was changed; please check your cart or orders.")
+        except AgentError as exc:
+            if self.turn.cart_mutated and self.turn.last_cart is not None and self.final_text is None:
+                self._say(prompts.render_cart_summary(self.turn.last_cart))  # what really changed, from the service, not from the model
+            self._fail(exc.code, exc.message, **exc.details)
+        except asyncio.CancelledError:
+            self.status = "cancelled"
+            self._persist_failed("CANCELLED")
+            raise
+        except Exception as exc:  # noqa: BLE001 - never leak internals; the type goes to the log only
+            logger.error("turn failed conv=%s turn=%s error=%s", conv.id[:8], self.turn.id, type(exc).__name__)
+            self._fail("INTERNAL_ERROR", "Something went wrong on my side. Nothing was placed; please check your cart and try again.")
+        finally:
+            await self.mcp.aclose()
+            self._emit_usage()
+            pending = conv.pending
+            self.emit("done", status=self.status, approval_state=conv.state.value, final_text=self.final_text,
+                      pending=None if pending is None else {"approval_id": pending.approval_id, "stage": pending.stage, "total": str(pending.total),
+                                                              "expires_at": pending.expires_at.isoformat()})
+            conv.busy = False
+            self.entry.status = "done"
+            self.sink.close()
+
+    def _fail(self, code: str, message: str, **details) -> None:
+        self.status = "failed"
+        self.emit("error", error={"code": code, "message": message, "details": details})
+        self._persist_failed(code)
+
+    def _persist_failed(self, code: str) -> None:
+        """Keep the history structurally valid after a failure: a plain user/model pair, never half a tool exchange."""
+        try:
+            client = self.rt.llm()
+            self.conv.add_turn([client.user_content(self.message), client.model_text_content(f"[That request could not be completed: {code}]")],
+                               self.rt.settings.max_history_messages)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _emit_usage(self) -> None:
+        total_ms = int((time.monotonic() - self.started) * 1000)
+        limiter = self.rt.limiter.snapshot() if self.rt.limiter else None
+        tokens = {"prompt": self.tokens["prompt"], "output": self.tokens["output"], "thoughts": self.tokens["thoughts"], "total": self.tokens["total"],
+                  "available": self.tokens_known}
+        self.emit("usage", model=self.rt.model_name(), llm_requests=self.llm_requests, tool_calls=self.turn.tool_calls, tools=self.turn.metrics["tools"],
+                  tokens=tokens, latency_ms={"total": total_ms, "llm": self.llm_ms},
+                  cost={"billed": "none (free tier)", "estimated_equivalent": None},
+                  confirmation_gate_rejections=self.turn.metrics["confirmation_gate_rejections"], rate_limiter=limiter)
+        logger.info("turn conv=%s turn=%s status=%s llm=%d tools=%s tokens=%s ms=%d", self.conv.id[:8], self.turn.id, self.status,
+                    self.llm_requests, [t["name"] for t in self.turn.metrics["tools"]], tokens if self.tokens_known else "n/a", total_ms)
+
+    # ------------------------------------------------------------------------------------------------ turn logic
+    async def _run(self) -> None:
+        conv, turn = self.conv, self.turn
+        text = self.message
+        self._record_constraints(text)
+        now = datetime.now(timezone.utc)
+        if self.approval is not None:
+            decision = gate.decide_structured(conv, self.approval["approval_id"], self.approval["decision"], turn.number, now)
+        else:
+            decision = gate.decide(conv, text, turn.number, now)
+        if decision.action == "place":
+            await self._place()
+            return
+        if decision.action == "reject":
+            gate.invalidate(conv, "USER_DECLINED")
+            self.emit("approval_invalidated", reason="USER_DECLINED")
+            await self._finish_deterministic(text, prompts.render_rejected())
+            return
+        if decision.action == "ask":
+            turn.metrics["confirmation_gate_rejections"] += 1
+            await self._finish_deterministic(text, prompts.render_ask_again(conv.pending.total, conv.pending.stage == "challenge"))
+            return
+        if decision.action == "invalid":
+            turn.metrics["confirmation_gate_rejections"] += 1
+            if decision.reason != "APPROVAL_MISMATCH" and gate.invalidate(conv, decision.reason or "INVALID"):
+                self.emit("approval_invalidated", reason=decision.reason)
+            await self._finish_deterministic(text, prompts.render_error(decision.reason or "NO_PENDING_APPROVAL"))
+            return
+        if decision.reason == "SUPERSEDED_BY_NEW_REQUEST" and gate.invalidate(conv, decision.reason):
+            self.emit("approval_invalidated", reason="SUPERSEDED_BY_NEW_REQUEST")  # a yes mixed with changes never approves anything
+        elif conv.pending is None and gate.classify_reply(text) is gate.Reply.APPROVE:
+            turn.metrics["confirmation_gate_rejections"] += 1  # a "yes" with nothing awaiting approval: the model is told nothing special
+        await self._agent_loop(text)
+
+    def _record_constraints(self, text: str) -> None:
+        conv = self.conv
+        new = constraints.extract_session_allergens(text) - conv.session_allergens
+        if new:
+            conv.session_allergens |= new
+            self.emit("constraint_recorded", kind="allergy", added=sorted(new), session_allergens=sorted(conv.session_allergens))
+        action, amount = constraints.extract_budget(text)
+        if action == "set" and amount != conv.explicit_budget:
+            conv.explicit_budget = amount
+            self.emit("constraint_recorded", kind="budget", amount_inr=f"{amount:.2f}", scope="total_order")
+        elif action == "clear" and conv.explicit_budget is not None:
+            conv.explicit_budget = None
+            self.emit("constraint_recorded", kind="budget", amount_inr=None, scope="total_order")
+
+    async def _finish_deterministic(self, user_text: str, reply: str) -> None:
+        self._say(reply)
+        client = self.rt.llm()
+        self.conv.add_turn([client.user_content(user_text), client.model_text_content(reply)], self.rt.settings.max_history_messages)
+        ts = now_iso()
+        self.conv.note("user", user_text, self.turn.id, ts)
+        self.conv.note("assistant", reply, self.turn.id, ts)
+
+    def _executor(self, registry: Registry | None = None) -> ToolExecutor:
+        return ToolExecutor(session_factory=self.rt.get_session_factory, conv=self.conv, turn=self.turn, mcp=self.mcp, registry=registry or Registry({}))
+
+    # ------------------------------------------------------------------------------------------------ the model loop
+    async def _agent_loop(self, text: str) -> None:
+        rt, conv, turn, settings = self.rt, self.conv, self.turn, self.rt.settings
+        llm = rt.llm()
+        try:
+            registry = await rt.registry(self.mcp)
+        except (McpTransportError, McpToolMismatch):
+            raise GenieUnavailable("The shopping tools are not available right now, so I can't help with ordering. Please try again shortly.") from None
+        executor = self._executor(registry)
+        contents = [llm.user_content(text)]
+        self._turn_contents = contents
+        final: str | None = None
+        for _ in range(settings.max_llm_calls_per_turn):
+            if turn.cancel_requested:
+                self.status = "cancelled"
+                final = "[The request was cancelled before an answer was produced.]"
+                break
+            started = time.monotonic()
+            result, requests = await llm.generate(system_instruction=prompts.SYSTEM_PROMPT, contents=conv.history() + contents, tools=registry.declarations,
+                                                  max_output_tokens=settings.max_output_tokens, timeout_seconds=settings.llm_timeout_seconds)
+            self.llm_ms += int((time.monotonic() - started) * 1000)
+            self.llm_requests += requests
+            self._count_tokens(result.usage)
+            contents.append(result.content if result.content is not None else llm.model_text_content(result.text or ""))
+            if not result.function_calls:
+                final = result.text.strip() or FALLBACK_EMPTY
+                if constraints.unsupported_success_claim(final, order_status_seen=turn.order_status_seen, cancel_succeeded=turn.cancel_succeeded):
+                    logger.warning("blocked an unsupported success claim conv=%s turn=%s", conv.id[:8], turn.id)
+                    final = constraints.SAFE_NO_CLAIM_TEXT
+                    contents[-1] = llm.model_text_content(final)
+                self._say(final)
+                break
+            responses, boundary_payload = await self._run_calls(executor, result.function_calls)
+            contents.append(llm.tool_response_content(responses))
+            if boundary_payload is not None:  # a preview exists: show it exactly, then stop. Placement needs the user's NEXT message.
+                final = prompts.render_preview(boundary_payload)
+                contents.append(llm.model_text_content(final))
+                self._say(final)
+                break
+        else:
+            final = ITERATION_LIMIT_TEXT
+            contents.append(llm.model_text_content(final))
+            self._say(final)
+            self.emit("error", error=error_payload("AGENT_ITERATION_LIMIT", "Genie reached its step limit for one message."))
+            self.status = "failed"
+        if contents and not self._ends_with_model_text(contents, llm):
+            contents.append(llm.model_text_content(final or ""))
+        conv.add_turn(contents, settings.max_history_messages)
+        ts = now_iso()
+        conv.note("user", text, turn.id, ts)
+        conv.note("assistant", final or "", turn.id, ts)
+
+    @staticmethod
+    def _ends_with_model_text(contents: list, llm) -> bool:
+        last = contents[-1]
+        return getattr(last, "role", None) == "model" or (isinstance(last, dict) and last.get("role") == "model")
+
+    def _count_tokens(self, usage) -> None:
+        if usage.available:
+            self.tokens_known = True
+            self.tokens["prompt"] += usage.prompt_tokens or 0
+            self.tokens["output"] += usage.output_tokens or 0
+            self.tokens["thoughts"] += usage.thoughts_tokens or 0
+            self.tokens["total"] += usage.total_tokens or 0
+
+    async def _run_calls(self, executor: ToolExecutor, calls: list[LlmFunctionCall]) -> tuple[list[ToolResponse], dict | None]:
+        """Run proposed calls ONE AT A TIME, in the model's order. A preview ends the batch: whatever follows it is not run."""
+        responses: list[ToolResponse] = []
+        boundary: dict | None = None
+        for call in calls:
+            if boundary is not None or self.turn.cancel_requested:
+                skipped = {"ok": False, "error": error_payload("SKIPPED", "Not run: a confirmation step was reached or the request ended.")}
+                responses.append(ToolResponse(call, skipped))
+                continue
+            spec = executor.registry.specs.get(call.name)
+            if spec is not None and spec.kind in (ToolKind.CART_MUTATION, ToolKind.PREVIEW, ToolKind.CANCEL):
+                async with self.rt.user_lock(self.conv.user_id):
+                    outcome = await executor.execute(call)
+            else:
+                outcome = await executor.execute(call)
+            responses.append(ToolResponse(call, outcome.for_model()))
+            if outcome.boundary:
+                boundary = outcome.payload
+        return responses, boundary
+
+    # ------------------------------------------------------------------------------------------------ deterministic placement
+    async def _place(self) -> None:
+        """Place the order the user just approved. The ONLY path to place_order. The confirmation id comes from server state alone."""
+        conv, turn, mcp = self.conv, self.turn, self.mcp
+        pending = conv.pending
+        executor = self._executor()
+        text = self.message or "I approve the order."
+        async with self.rt.user_lock(conv.user_id):
+            try:
+                is_error, cart = await mcp.call("view_cart", {})
+            except McpTransportError:
+                await self._finish_deterministic(text, "I couldn't verify your cart just now, so nothing was placed. Please say \"yes\" again in a moment.")
+                return
+            if is_error or cart.get("cart_id") != pending.cart_id or cart.get("version") != pending.cart_version:
+                self.emit("approval_invalidated", reason="CART_CHANGED")
+                gate.invalidate(conv, "CART_CHANGED")
+                await self._finish_deterministic(text, prompts.render_error("CART_CHANGED"))
+                return
+            problem = await executor.cart_constraint_problem()
+            if problem is not None:
+                self.emit("approval_invalidated", reason=problem["code"])
+                gate.invalidate(conv, problem["code"])
+                await self._finish_deterministic(text, "I can't place this order: " + problem["message"].split(" Ask the user")[0].split(" Remove or")[0] + " Nothing was placed.")
+                return
+            pending.attempted = True  # from here on this approval can never be used again, whatever happens
+            conv.state = ApprovalState.PLACING_ORDER
+            before = await self._count_orders(executor)
+            turn.tool_calls += 1
+            self.emit("tool_started", call_id=f"place-{turn.id}", name="place_order", arguments={"stage": pending.stage}, initiated_by="user_approval")
+            started = time.monotonic()
+            try:
+                is_error, data = await mcp.call("place_order", {"confirmation_id": pending.confirmation_id})
+            except McpTransportError:
+                data = None
+            ms = int((time.monotonic() - started) * 1000)
+            turn.metrics["tools"].append({"name": "place_order", "ok": data is not None and not is_error, "ms": ms})
+            if data is None:  # uncertain: ask the database what happened instead of guessing or retrying
+                after = await self._count_orders(executor)
+                if before is not None and after is not None and after > before:
+                    data, is_error = await self._latest_order_as_result(executor), False
+                if data is None:
+                    self.emit("tool_error", call_id=f"place-{turn.id}", name="place_order", error=error_payload("OUTCOME_UNCERTAIN", "The result of placing the order could not be confirmed."), executed=True, uncertain=True)
+                    gate.invalidate(conv, "OUTCOME_UNCERTAIN")
+                    await self._finish_deterministic(text, prompts.render_uncertain())
+                    return
+        # ---- outcomes (outside the lock: nothing further is changed)
+        if not is_error:
+            order = data["order"]
+            conv.known_order_ids.add(int(order["order_id"]))
+            gate.mark_placed(conv)
+            turn.order_status_seen = True
+            self.emit("tool_completed", call_id=f"place-{turn.id}", name="place_order", ok=True, duration_ms=ms, summary=f"order {order['order_id']} placed")
+            self.emit("order_placed", order=order)
+            try:
+                empty_cart = (await executor._read([]))[0]
+                self.emit("cart_updated", cart=empty_cart, source="place_order")
+            except Exception:  # noqa: BLE001 - the order is placed; a failed refresh must not hide that
+                pass
+            await self._finish_deterministic(text, prompts.render_placed(order))
+            return
+        code = data.get("code")
+        if code == "HIGH_VALUE_CONFIRMATION_REQUIRED" and pending.stage == "initial":
+            challenge = gate.record_challenge(conv, pending, data.get("details") or {}, turn.number)
+            if challenge is not None:
+                self.emit("tool_error", call_id=f"place-{turn.id}", name="place_order", error=data, executed=True, expected=True)
+                self.emit("high_value_confirmation_required", approval_id=challenge.approval_id, stage="challenge", total=str(challenge.total),
+                          threshold=data["details"].get("threshold"), expires_at=data["details"].get("expires_at"), currency="INR")
+                await self._finish_deterministic(text, prompts.render_challenge(data["details"]))
+                return
+            code = "CONFIRMATION_STALE"  # the backend's challenge did not match what we sent: do not trust it
+        self.emit("tool_error", call_id=f"place-{turn.id}", name="place_order", error=data, executed=True)
+        self.emit("approval_invalidated", reason=code)
+        gate.invalidate(conv, code)
+        await self._finish_deterministic(text, prompts.render_error(code, data.get("message")))
+
+    async def _count_orders(self, executor: ToolExecutor) -> int | None:
+        try:
+            ok, data, _ = await executor._run_internal(_LIST_ONE, {"limit": 1})
+            return int(data["total"]) if ok else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _latest_order_as_result(self, executor: ToolExecutor) -> dict | None:
+        ok, data, _ = await executor._run_internal(_LIST_ONE, {"limit": 1})
+        return {"order": data["orders"][0]} if ok and data["orders"] else None
+
+
+from app.agent.tool_registry import INTERNAL_TOOLS  # noqa: E402
+
+_LIST_ONE = next(t for t in INTERNAL_TOOLS if t.name == "list_my_orders")

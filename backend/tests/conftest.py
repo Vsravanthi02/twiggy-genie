@@ -28,6 +28,14 @@ os.environ.update({
     "SIMULATOR_ENABLED": "false",
     "DELIVERY_SPEED_KMH": "20",
     "MAX_CART_ITEM_QUANTITY": "50",
+    # Genie: the real Gemini key in .env must never be usable from tests. config.py loads .env without overriding variables that are
+    # already set, so setting these to empty here shadows it. Tests inject a scripted fake model instead.
+    "GEMINI_API_KEY": "",
+    "GEMINI_MODEL": "",
+    "GENIE_ENABLED": "true",
+    # Generous limits so ordinary tests never wait; the rate limiter itself is tested with its own instance and a fake clock.
+    "GENIE_REQUESTS_PER_MINUTE": "1000",
+    "GENIE_DAILY_REQUEST_BUDGET": "100000",
 })
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -248,6 +256,24 @@ def shop_user(shop_engine):
     return make
 
 
+@pytest.fixture(autouse=True)
+def _no_real_gemini_calls(monkeypatch):
+    """Tripwire: any attempt to reach Gemini from the test suite fails loudly. Tests that exercise the real client wrapper patch the
+    instance they build (instance attributes shadow these), so nothing here can silently spend free-tier quota."""
+    def boom(*args, **kwargs):
+        raise AssertionError("a test tried to call the real Gemini API")
+
+    async def aboom(*args, **kwargs):
+        raise AssertionError("a test tried to call the real Gemini API")
+
+    from google.genai import models as genai_models
+
+    monkeypatch.setattr(genai_models.AsyncModels, "generate_content", aboom)
+    monkeypatch.setattr(genai_models.Models, "generate_content", boom)
+    monkeypatch.setattr(genai_models.Models, "list", boom)
+    monkeypatch.setattr(genai_models.AsyncModels, "list", aboom)
+
+
 @pytest.fixture()
 def mcp_server(shop_engine):
     """The real application served over real HTTP on loopback (own thread), backed by this test's private SQLite copy."""
@@ -260,6 +286,16 @@ def mcp_server(shop_engine):
         yield server
     finally:
         server.stop()
+
+
+@pytest.fixture()
+def genie(mcp_server):
+    """A scripted fake model plugged into the real running application. Tests push the model's replies with `genie.push(...)`."""
+    from tests.agent_support import FakeLlm
+
+    fake = FakeLlm()
+    mcp_server.app.state.genie.set_llm(fake)
+    return fake
 
 
 # PostgreSQL integration fixtures (guarded; skipped unless TEST_DATABASE_URL is set).
