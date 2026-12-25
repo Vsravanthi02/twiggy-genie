@@ -81,6 +81,34 @@ def numbers_in(text: str) -> set[Decimal]:
     return {d for token in re.findall(r"\d[\d,]*(?:\.\d+)?", text) if (d := to_decimal(token)) is not None}
 
 
+# ---- explicit diet for the CURRENT request -------------------------------------------------------------------------
+# The stored profile may be broad ("nonveg"); an explicit "vegetarian"/"jain" request narrows what is searched. Narrowing is always safe
+# (the backend intersects it with the stored diet and can never broaden it). "non-veg" / "any food" lifts a narrowing stated earlier.
+_NON_VEG_RE = re.compile(r"\bnon[ -]?veg(?:etarian)?\b|\bany (?:food|kind|diet)\b", re.IGNORECASE)
+_JAIN_RE = re.compile(r"\bjain\b", re.IGNORECASE)
+_VEG_RE = re.compile(r"\b(?:pure[ -])?veg(?:etarian)?\b", re.IGNORECASE)
+_EGGETARIAN_RE = re.compile(r"\beggetarian\b", re.IGNORECASE)
+_DIET_STRICTNESS = {"nonveg": 0, "eggetarian": 1, "veg": 2, "jain": 3}
+
+
+def extract_requested_diet(text: str) -> tuple[str, str | None]:
+    """("set", diet) for an explicit jain / vegetarian / eggetarian request, ("clear", None) for a non-veg one, else ("none", None)."""
+    if _NON_VEG_RE.search(text):
+        return "clear", None
+    if _JAIN_RE.search(text):
+        return "set", "jain"
+    if _VEG_RE.search(text):
+        return "set", "veg"
+    if _EGGETARIAN_RE.search(text):
+        return "set", "eggetarian"
+    return "none", None
+
+
+def stricter_diet(a: str | None, b: str | None) -> str | None:
+    """The narrower of two diets (None means no narrowing)."""
+    return max((d for d in (a, b) if d in _DIET_STRICTNESS), key=lambda d: _DIET_STRICTNESS[d], default=None)
+
+
 # ---- intent wording for destructive actions ------------------------------------------------------------------------
 INTENT_PATTERNS = {
     "remove_item": re.compile(r"\b(?:remove|delete|drop|take out|take off|get rid|without|no more|cut|skip|scrap)\b", re.IGNORECASE),

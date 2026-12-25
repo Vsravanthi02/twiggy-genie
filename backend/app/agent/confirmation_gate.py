@@ -65,6 +65,17 @@ def classify_reply(raw: str) -> Reply:
     return Reply.OTHER
 
 
+_CHECKOUT_RE = re.compile(
+    r"(?:(?:please|pls|ok|okay|now|genie)(?: |$))*(?:(?:i m |im |i am |we are |lets |let s )?(?:ready to )?(?:check ?out|proceed to checkout|go to checkout)|"
+    r"(?:review|preview|show)(?: me)?(?: my| the| this)? order)(?:(?: |$)(?:please|pls|now|thanks|thank you))*")
+
+
+def is_checkout_request(raw: str) -> bool:
+    """A strict "take me to checkout" message ("checkout", "checkout please", "review my order"...). It only ever asks for a PREVIEW; it can
+    never place anything. Handling it without the model keeps ordering available when the free-tier model quota is spent."""
+    return isinstance(raw, str) and len(raw) <= 60 and "?" not in raw and bool(_CHECKOUT_RE.fullmatch(normalize(raw)))
+
+
 @dataclass
 class GateDecision:
     action: str  # place | reject | ask | passthrough | invalid

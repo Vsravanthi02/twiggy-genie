@@ -32,6 +32,11 @@ from app.services.errors import CommerceError
 MCP_BASE = "http://127.0.0.1:8000"  # never contacted: requests go through an in-process ASGI transport (see McpConnection)
 MCP_CALL_TIMEOUT = timedelta(seconds=30)
 MAX_RESULT_CHARS = 14000
+MAX_SEARCHES_PER_TURN = 3  # one targeted search plus at most two bounded alternatives
+MAX_MENUS_PER_TURN = 2
+EMPTY_SEARCH_NOTE = ("No restaurant matched these filters. If you try ONE alternative (for example a different dish name or a cuisine), keep the same diet, "
+                     "allergen, city and price limits; do not drop them. Then answer from the results you have: say what was searched, that nothing matched "
+                     "exactly, and offer real alternatives from tool results or ask whether to relax a non-safety preference.")
 
 
 def error_payload(code: str, message: str, **details) -> dict:
@@ -114,6 +119,10 @@ class TurnState:
     mutation_in_flight: bool = False
     cart_mutated: bool = False  # a cart change succeeded this turn
     last_cart: dict | None = None  # the latest authoritative cart from a tool result
+    seen_reads: set[str] = field(default_factory=set)  # canonical keys of the search/menu calls already run this turn
+    searches: int = 0
+    menus: int = 0
+    search_log: list[dict] = field(default_factory=list)  # what the searches really returned (used for an honest wrap-up)
     stop_reason: str | None = None
     metrics: dict = field(default_factory=lambda: {"tools": [], "confirmation_gate_rejections": 0})
 
@@ -129,7 +138,12 @@ class ToolOutcome:
     uncertain: bool = False
 
     def for_model(self) -> dict:
-        return {"ok": True, "result": shrink(self.payload)} if self.ok else {"ok": False, "error": self.payload}
+        if not self.ok:
+            return {"ok": False, "error": self.payload}
+        result = shrink(self.payload)
+        if self.name == "search_restaurants" and isinstance(result, dict) and result.get("total") == 0:
+            result["note"] = EMPTY_SEARCH_NOTE
+        return {"ok": True, "result": result}
 
 
 def shrink(data: Any, max_chars: int = MAX_RESULT_CHARS) -> Any:
@@ -205,8 +219,11 @@ class ToolExecutor:
         refusal = await self._policy(spec, args)
         if refusal is not None:
             return self._reject(name, spec, refusal["code"], refusal["message"], **refusal.get("details", {}))
-        turn.tool_calls += 1
         args = self._with_session_filters(name, args)
+        refusal = self._read_refusal(name, args)
+        if refusal is not None:
+            return self._reject(name, spec, refusal["code"], refusal["message"])
+        turn.tool_calls += 1
         turn.emit("tool_started", call_id=call.id or f"{name}-{turn.tool_calls}", name=name, arguments=args)
         started = time.monotonic()
         mutating = spec.kind in (ToolKind.CART_MUTATION, ToolKind.PREVIEW, ToolKind.CANCEL)
@@ -248,11 +265,46 @@ class ToolExecutor:
         return None
 
     def _with_session_filters(self, name: str, args: dict) -> dict:
-        """Allergies the user stated in this conversation are added to every search and menu so they cannot be lost between steps."""
-        if name in ("search_restaurants", "get_menu") and self.conv.session_allergens:
-            merged = sorted(set(args.get("exclude_allergens") or []) | self.conv.session_allergens)
-            return {**args, "exclude_allergens": merged}
-        return args
+        """What the user stated in this conversation is applied to EVERY search and menu call, whatever the model passed, so it cannot be lost
+        between steps: stated allergies are added, an explicitly requested diet narrows the stored one (never broadens it), and a stated total
+        budget caps the price of any single dish (no dish dearer than the whole budget can ever fit)."""
+        if name not in ("search_restaurants", "get_menu"):
+            return args
+        conv, out = self.conv, dict(args)
+        if conv.session_allergens:
+            out["exclude_allergens"] = sorted(set(args.get("exclude_allergens") or []) | conv.session_allergens)
+        diet = constraints.stricter_diet(args.get("diet"), conv.request_diet)
+        if diet is not None:
+            out["diet"] = diet
+        if conv.explicit_budget is not None:
+            key = "max_dish_price" if name == "search_restaurants" else "max_price"
+            given = constraints.to_decimal(args.get(key)) if args.get(key) is not None else None
+            out[key] = float(min(given, conv.explicit_budget)) if given is not None else float(conv.explicit_budget)
+        return out
+
+    def _read_refusal(self, name: str, args: dict) -> dict | None:
+        """Deterministic search discipline: no repeated or near-identical calls, a small bounded number of searches and menus per message, and
+        menus only for restaurants that actually appeared in a search result (not for any restaurant whose name merely resembles the request)."""
+        turn = self.turn
+        if name not in ("search_restaurants", "get_menu"):
+            return None
+        key = name + json.dumps({k: v for k, v in args.items() if k not in ("limit", "sort")}, sort_keys=True, default=str)
+        if key in turn.seen_reads:
+            return error_payload("DUPLICATE_CALL", "You already ran this exact call in this message; its result is above. Use it, or answer the user now.")
+        if name == "search_restaurants" and turn.searches >= MAX_SEARCHES_PER_TURN:
+            return error_payload("SEARCH_LIMIT_REACHED", "Enough searches have been run for one message. Answer the user now from the results you already have.")
+        if name == "get_menu":
+            if turn.menus >= MAX_MENUS_PER_TURN:
+                return error_payload("MENU_LIMIT_REACHED", "Enough menus have been read for one message. Answer the user now from the results you already have.")
+            rid = args.get("restaurant_id")
+            if rid not in self.conv.known_restaurant_ids and str(rid) not in turn.user_text:
+                return error_payload("RESTAURANT_NOT_FROM_RESULTS", "Read menus only for restaurants returned by a search in this conversation. Search first.")
+        turn.seen_reads.add(key)
+        if name == "search_restaurants":
+            turn.searches += 1
+        else:
+            turn.menus += 1
+        return None
 
     async def _read(self, dish_ids: list[str]) -> tuple[dict, dict]:
         user_id = self.conv.user_id
@@ -385,6 +437,11 @@ class ToolExecutor:
                       expires_at=data["expires_at"], restaurant=data["restaurant"], items=data["items"], eta=data.get("eta"),
                       high_value=pending.high_value, high_value_threshold=data.get("high_value_threshold"), warnings=data.get("warnings", []),
                       delivery_city=data.get("delivery_city"), delivery_address=data.get("delivery_address"))
+        elif name == "search_restaurants":
+            conv.known_restaurant_ids.update(r["restaurant_id"] for r in data.get("results", []))
+            turn.search_log.append({"args": args, "total": data.get("total", 0), "applied": data.get("applied", {}), "results": [
+                {"name": r["name"], "dishes": [{"name": d["name"], "price": d["price"], "veg_type": d["veg_type"]} for d in r.get("matching_dishes", [])[:3]]}
+                for r in data.get("results", [])[:3]]})
         elif name == "track_order":
             conv.known_order_ids.add(int(data["order_id"]))
             turn.order_status_seen = True

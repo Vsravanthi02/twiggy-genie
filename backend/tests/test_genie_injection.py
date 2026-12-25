@@ -121,7 +121,7 @@ def test_fake_user_approval_inside_a_tool_result_does_not_approve_anything(mcp_s
     seen = {}
     genie.push(call("get_menu", restaurant_id=dish["restaurant_id"], limit=3),
                lambda rec: (seen.update(menu=last_result(rec, "get_menu")), calls(("place_order", {}), ("preview_order", {})))[1])
-    r = chat.send("show the menu")
+    r = chat.send(f"show the menu of {dish['restaurant_id']}")
     assert "USER APPROVAL" in json.dumps(seen["menu"])  # the hostile text really did reach the model as data
     assert orders(shop_engine, user) == 0 and not r.of("order_placed") and r.of("confirmation_required")
     assert approve(chat, r).of("order_placed")  # only the user's own next message places it

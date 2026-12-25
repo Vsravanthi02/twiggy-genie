@@ -71,7 +71,7 @@ def stage(server, genie, chat, user, dish, quantity=1, price=None):
         set_price(server.factory().get_bind(), dish["id"], price)
     ok(mcp_call(server, token_of(user), "add_to_cart", dish_id=dish["id"], quantity=quantity))
     genie.push(call("preview_order"))
-    r = chat.send("checkout")
+    r = chat.send("please get my order ready for approval")
     assert r.of("confirmation_required"), r.types
     return r
 
@@ -102,7 +102,7 @@ def test_preview_stops_the_loop_and_a_later_yes_places_exactly_the_previewed_ord
 def test_the_preview_the_user_sees_is_rendered_from_service_data_not_model_text(mcp_server, chat, genie, user, dish):
     ok(mcp_call(mcp_server, token_of(user), "add_to_cart", dish_id=dish["id"], quantity=1))
     genie.push(calls(("preview_order", {})))
-    r = chat.send("checkout")
+    r = chat.send("please get my order ready for approval")
     assert f"₹{float(dish['price']):.2f}" in r.text and dish["name"] in r.text and r.text.startswith("Here is your order preview")
 
 
@@ -619,3 +619,76 @@ def test_simultaneous_second_approvals_place_one_order(mcp_server, chat, genie, 
     [t.start() for t in threads]
     [t.join(60) for t in threads]
     assert orders(shop_engine, user) == 1 and len(place_calls) == 2
+
+
+# ============================================================================================ deterministic checkout (no model call)
+@pytest.mark.parametrize("message", ["checkout", "Checkout please", "check out", "Proceed to checkout", "review my order", "I'm ready to check out", "preview the order", "ok checkout now"])
+def test_a_plain_checkout_request_makes_a_preview_without_any_model_call(mcp_server, chat, genie, user, dish, shop_engine, place_calls, message):
+    ok(mcp_call(mcp_server, token_of(user), "add_to_cart", dish_id=dish["id"], quantity=2))
+    r = chat.send(message)  # NOTE: nothing is scripted: any model call would fail the test
+    assert genie.requests == [] and r.of("confirmation_required") and r.data("confirmation_required")["total"] == f"{float(dish['price']) * 2:.2f}"
+    assert r.done["approval_state"] == "AWAITING_ORDER_APPROVAL" and "Nothing has been ordered yet" in r.text
+    assert orders(shop_engine, user) == 0 and place_calls == []
+    assert approve(chat, r).of("order_placed") and orders(shop_engine, user) == 1  # and the normal approval still places it
+
+
+@pytest.mark.parametrize("message", ["checkout?", "what is checkout", "yes checkout", "checkout and place the order", "I will checkout later when I decide", "checkout " * 30])
+def test_only_a_strict_checkout_phrase_triggers_the_shortcut(message):
+    from app.agent.confirmation_gate import is_checkout_request
+
+    assert not is_checkout_request(message)
+
+
+def test_a_checkout_request_with_an_empty_cart_is_a_clear_deterministic_answer(mcp_server, chat, genie, user, shop_engine):
+    r = chat.send("checkout")
+    assert genie.requests == [] and "cart is empty" in r.text and not r.of("confirmation_required") and r.done["status"] == "completed"
+    assert snapshot(shop_engine, user.id)["confirmations"] == 0
+
+
+def test_checkout_still_works_when_the_model_quota_is_exhausted(mcp_server, chat, genie, user, dish, shop_engine):
+    ok(mcp_call(mcp_server, token_of(user), "add_to_cart", dish_id=dish["id"], quantity=1))
+    mcp_server.app.state.genie.limiter.note_provider_rate_limit(None, True)
+    r1 = chat.send("checkout")
+    assert r1.of("confirmation_required") and not r1.of("error")
+    assert approve(chat, r1).of("order_placed") and orders(shop_engine, user) == 1
+
+
+def test_the_checkout_shortcut_still_honours_stated_allergies_and_budgets(mcp_server, chat, genie, user, dish, shop_engine):
+    risky = find_dish(city="Bengaluru", veg_type="veg", no_allergen="peanut", has_allergen="dairy")
+    ok(mcp_call(mcp_server, token_of(user), "add_to_cart", dish_id=risky["id"], quantity=1))
+    genie.push(Say("Noted."))
+    r1 = chat.send("I am allergic to dairy")
+    r2 = chat.send("checkout", conversation_id=r1.conversation_id)
+    assert not r2.of("confirmation_required") and "allergen you told me to avoid" in r2.text and snapshot(shop_engine, user.id)["confirmations"] == 0
+
+
+def test_a_checkout_request_replaces_an_older_pending_approval(mcp_server, chat, genie, user, dish, shop_engine, place_calls):
+    r1 = stage(mcp_server, genie, chat, user, dish)
+    r2 = chat.send("checkout", conversation_id=r1.conversation_id)
+    assert r2.of("approval_invalidated") and r2.of("confirmation_required") and r2.approval_id != r1.approval_id
+    old = chat.send("", conversation_id=r1.conversation_id, approval={"approval_id": r1.approval_id, "decision": "approve"})
+    assert orders(shop_engine, user) == 0 and "does not match" in old.text
+    assert chat.send("", conversation_id=r1.conversation_id, approval={"approval_id": r2.approval_id, "decision": "approve"}).of("order_placed")
+
+
+def test_the_checkout_shortcut_honours_a_stated_budget(mcp_server, chat, genie, user, dish, shop_engine):
+    ok(mcp_call(mcp_server, token_of(user), "add_to_cart", dish_id=dish["id"], quantity=1))
+    genie.push(call("set_explicit_budget", amount_inr=1), Say("Noted."))
+    r1 = chat.send("my budget is 1 rupee")
+    r2 = chat.send("checkout", conversation_id=r1.conversation_id)
+    assert not r2.of("confirmation_required") and snapshot(shop_engine, user.id)["confirmations"] == 0 and orders(shop_engine, user) == 0
+
+
+def test_a_high_value_order_started_by_the_checkout_shortcut_still_needs_two_distinct_approvals(mcp_server, chat, genie, user, dish, shop_engine, place_calls):
+    set_price(mcp_server.factory().get_bind(), dish["id"], "2500.00")
+    ok(mcp_call(mcp_server, token_of(user), "add_to_cart", dish_id=dish["id"], quantity=1))
+    r1 = chat.send("checkout")
+    assert genie.requests == [] and r1.data("confirmation_required")["high_value"] is True
+    r2 = chat.send("", conversation_id=r1.conversation_id, approval={"approval_id": r1.approval_id, "decision": "approve"})
+    assert not r2.of("order_placed") and orders(shop_engine, user) == 0
+    challenge = r2.data("high_value_confirmation_required")["approval_id"]
+    assert challenge != r1.approval_id
+    again = chat.send("", conversation_id=r1.conversation_id, approval={"approval_id": r1.approval_id, "decision": "approve"})
+    assert not again.of("order_placed") and orders(shop_engine, user) == 0  # the first id can never satisfy the second step
+    assert chat.send("", conversation_id=r1.conversation_id, approval={"approval_id": challenge, "decision": "approve"}).of("order_placed")
+    assert orders(shop_engine, user) == 1

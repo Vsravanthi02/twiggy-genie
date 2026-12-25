@@ -45,3 +45,8 @@ data/*
 *.swp
 .DS_Store
 Thumbs.db
+# Phase 7 frontend: local screenshots from manual/e2e runs (never committed)
+frontend/e2e-screenshots/
+
+# Local manual-testing data (persistent SQLite database); never committed
+.local/

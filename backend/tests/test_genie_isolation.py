@@ -69,7 +69,7 @@ def test_the_conversation_view_shows_only_the_callers_own_transcript_and_no_conf
     r1 = stage(mcp_server, genie, a, alice, dish)
     view = a.get(f"/api/chat/conversations/{r1.conversation_id}").json()
     assert view["approval_state"] == "AWAITING_ORDER_APPROVAL" and view["pending"]["approval_id"] == r1.approval_id and view["pending"]["stage"] == "initial"
-    assert [m["role"] for m in view["messages"]] == ["user", "assistant"] and view["messages"][0]["text"] == "checkout"
+    assert [m["role"] for m in view["messages"]] == ["user", "assistant"] and view["messages"][0]["text"] == "please get my order ready for approval"
     assert "confirmation_id" not in json.dumps(view) and view["session_allergens"] == []
 
 
@@ -106,7 +106,7 @@ def test_two_conversations_of_one_user_cannot_both_place_the_same_cart(mcp_serve
     a = client(mcp_server, alice)
     r1 = stage(mcp_server, genie, a, alice, dish)  # conversation 1 previews the cart
     genie.push(call("preview_order"))
-    r2 = a.send("checkout")  # conversation 2 previews the very same cart
+    r2 = a.send("please get my order ready for approval")  # conversation 2 previews the very same cart
     assert r2.conversation_id != r1.conversation_id
     assert approve(a, r1).of("order_placed") and orders(shop_engine, alice) == 1
     r3 = approve(a, r2)  # the cart it approved no longer exists

@@ -81,7 +81,7 @@ def test_search_runs_a_real_mcp_tool_and_the_model_sees_the_real_result(chat, ge
 
     genie.push(call("search_restaurants", limit=3), answer)
     r = chat.send("find vegetarian food")
-    assert r.types[:4] == ["conversation_started", "tool_started", "tool_completed", "assistant_delta"]
+    assert r.types[:5] == ["conversation_started", "constraint_recorded", "tool_started", "tool_completed", "assistant_delta"]  # "vegetarian" in the message records an explicit diet
     started = r.data("tool_started")
     assert started["name"] == "search_restaurants" and started["arguments"]["limit"] == 3
     body = seen["result"]
@@ -93,7 +93,7 @@ def test_search_runs_a_real_mcp_tool_and_the_model_sees_the_real_result(chat, ge
 def test_menu_retrieval_and_multiple_sequential_calls_in_one_turn(chat, genie, veg_dishes):
     rid = veg_dishes[0]["restaurant_id"]
     genie.push(calls(("view_cart", {}), ("get_menu", {"restaurant_id": rid, "limit": 5}), ("search_restaurants", {"limit": 2})), Say("Done."))
-    r = chat.send("show me things")
+    r = chat.send(f"show me things at {rid}")  # a menu is only read for a restaurant from a search result or typed by the user
     assert [e["data"]["name"] for e in r.of("tool_started")] == ["view_cart", "get_menu", "search_restaurants"]  # executed in the model's order
     assert [e["data"]["name"] for e in r.of("tool_completed")] == ["view_cart", "get_menu", "search_restaurants"]
     assert len(genie.requests) == 2 and r.data("usage")["tool_calls"] == 3
@@ -378,7 +378,7 @@ def test_a_dish_added_before_the_allergy_is_stated_cannot_be_previewed(mcp_serve
     r = chat.send("by the way I am allergic to dairy")
     seen = {}
     genie.push(call("preview_order"), lambda rec: (seen.update(r=result_of(rec, "preview_order")), Say("The cart has dairy; remove it first."))[1])
-    chat.send("checkout", conversation_id=r.conversation_id)
+    chat.send("please get my order ready for approval", conversation_id=r.conversation_id)
     assert seen["r"]["error"]["code"] == "SESSION_ALLERGEN_CONFLICT" and snapshot(shop_engine, veg_user.id)["confirmations"] == 0
 
 

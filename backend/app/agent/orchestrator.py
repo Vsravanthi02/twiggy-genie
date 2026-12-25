@@ -154,7 +154,22 @@ class GenieTurn:
             self.emit("approval_invalidated", reason="SUPERSEDED_BY_NEW_REQUEST")  # a yes mixed with changes never approves anything
         elif conv.pending is None and gate.classify_reply(text) is gate.Reply.APPROVE:
             turn.metrics["confirmation_gate_rejections"] += 1  # a "yes" with nothing awaiting approval: the model is told nothing special
+        if gate.is_checkout_request(text):
+            await self._checkout_shortcut(text)  # a plain "checkout" needs no model: it only creates a preview, and works without model quota
+            return
         await self._agent_loop(text)
+
+    async def _checkout_shortcut(self, text: str) -> None:
+        """Run preview_order directly (same executor, same checks, same confirmation boundary as when the model proposes it)."""
+        try:
+            registry = await self.rt.registry(self.mcp)
+        except (McpTransportError, McpToolMismatch):
+            raise GenieUnavailable("The shopping tools are not available right now. Please try again shortly.") from None
+        executor = self._executor(registry)
+        async with self.rt.user_lock(self.conv.user_id):
+            outcome = await executor.execute(LlmFunctionCall(name="preview_order", args={}, id=f"checkout-{self.turn.id}"))
+        reply = prompts.render_preview(outcome.payload) if outcome.ok and outcome.boundary else prompts.render_checkout_error(outcome.payload)
+        await self._finish_deterministic(text, reply)
 
     def _record_constraints(self, text: str) -> None:
         conv = self.conv
@@ -162,6 +177,13 @@ class GenieTurn:
         if new:
             conv.session_allergens |= new
             self.emit("constraint_recorded", kind="allergy", added=sorted(new), session_allergens=sorted(conv.session_allergens))
+        diet_action, diet = constraints.extract_requested_diet(text)
+        if diet_action == "set" and diet != conv.request_diet:
+            conv.request_diet = diet
+            self.emit("constraint_recorded", kind="diet", diet=diet)
+        elif diet_action == "clear" and conv.request_diet is not None:
+            conv.request_diet = None
+            self.emit("constraint_recorded", kind="diet", diet=None)
         action, amount = constraints.extract_budget(text)
         if action == "set" and amount != conv.explicit_budget:
             conv.explicit_budget = amount
@@ -221,7 +243,7 @@ class GenieTurn:
                 self._say(final)
                 break
         else:
-            final = ITERATION_LIMIT_TEXT
+            final = prompts.render_step_limit(turn.search_log, ITERATION_LIMIT_TEXT)
             contents.append(llm.model_text_content(final))
             self._say(final)
             self.emit("error", error=error_payload("AGENT_ITERATION_LIMIT", "Genie reached its step limit for one message."))

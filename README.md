@@ -22,14 +22,14 @@ Users order food in natural language; an LLM agent calls typed tools over MCP, a
 | Agent | Custom async tool-calling loop |
 | Frontend | React, Vite, TypeScript, Tailwind CSS |
 | Streaming | Server-Sent Events |
-| Testing | Pytest, Playwright, MCP Inspector |
+| Testing | Pytest, Vitest + React Testing Library, Playwright, MCP Inspector |
 | Deployment | Vercel and Render (subject to final verification) |
 
 ## Repository structure
 
 ```text
 backend/    FastAPI app (api, auth, models, schemas, services, guardrails, mcp, agent, simulator), migrations, tests
-frontend/   React + Vite + TypeScript app (components, pages, hooks, services)
+frontend/   React + Vite + TypeScript + Tailwind app (src/api, components, context, hooks, pages, types, utils), Vitest tests beside the code, Playwright journeys in e2e/
 data/       Supplied dataset (120 restaurants, 3,000 dishes, 40 sample intents) - original IDs preserved
 scripts/    Utility scripts (seed_database.py, mcp_client_example.py, setup_pg_test_db.ps1)
 evals/      Evaluation runner and results
@@ -60,14 +60,14 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 | Restaurant search and menus with deterministic diet/allergen rules and ETA | Done (Phase 3); tested on SQLite |
 | Cart (add, update, remove, clear, replace), live pricing, budget and high-value flag, versioning | Done (Phase 3); tested on SQLite |
 | Order history, tracking, cancellation; background order lifecycle simulator | Done (Phase 3); tested with fixture orders on SQLite. Orders are created only by Phase 4 checkout (below) |
-| Automated tests (pytest) | 1450 passed, 0 failed, 0 skipped (1394 on SQLite, 56 on a real local PostgreSQL 18); 1021 before Phase 6, 429 added in Phase 6 |
+| Automated tests (pytest) | 1495 passed, 0 failed, 0 skipped (1439 on SQLite, 56 on a real local PostgreSQL 18); 1021 before Phase 6, 429 added in Phase 6, 45 added in Phase 7 and 7.1 (deterministic checkout, search discipline) |
 | PostgreSQL integration tests (locking, concurrency, rollback, exact money, replay prevention, challenge races, simulator races) | Done: 36 pass on a disposable local PostgreSQL database (15 from Phase 3, 21 for checkout), stable over repeated runs. See "PostgreSQL integration tests" below |
 | Order preview, single-use confirmations, atomic checkout, two-confirmation challenge for orders above Rs 2,000, final diet/allergen/price re-validation | Done (Phase 4, hardened in 4.1); tested on SQLite and PostgreSQL. The human-approval trust boundary for external clients is documented below |
 | Remote MCP server at `/mcp` (Streamable HTTP, per-user bearer auth) with the 8 typed tools | Done (Phase 5); tested with the official Python MCP client over real HTTP on SQLite and real local PostgreSQL; not deployed, not tested with any other MCP client. See "MCP server (Phase 5)" below |
 | Backend guardrails (diet, allergens, availability, prices, confirmations, high-value challenge) | Done (Phases 3, 4, 4.1), enforced by the services behind REST and MCP |
 | Agent-level guardrails (tool allowlist and schemas, approval gate, false-claim guard, destructive-intent checks) | Done (Phase 6); resistance of the model itself to manipulation is not yet evaluated (Phase 8) |
 | Genie agent: Gemini native function calling, multi-turn conversations, deterministic approval gate (including the above-₹2,000 second approval), session allergy and budget enforcement, free-tier request limiter, chat API with SSE | Done (Phase 6); tested with a scripted model on SQLite and PostgreSQL, and verified with a limited live run against the real free-tier model (24 requests). Not deployed. See "Genie" below |
-| Frontend | Not started |
+| Frontend: React + TypeScript web app (auth, profile, streaming chat with live tool trace, restaurant/dish cards, live cart, approval cards including the high-value second confirmation, orders with polled tracking and cancellation) | Done (Phase 7); 93 unit/component tests and 19 Playwright journeys against a real local backend with a scripted model; not deployed. See "Frontend (Phase 7)" below |
 | Order simulator | Done (Phase 3); exercised through MCP tracking in Phase 5 |
 | Evaluations | Not run |
 | Deployment | Not started |
@@ -76,7 +76,7 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 
 **Implemented:** the database schema (eight application tables, of which only `restaurants` and `dishes` hold data), Alembic migrations `0001` and `0002`, dataset seeding, authentication and profiles, restaurant search, menus, deterministic diet and allergen checks, ETA estimation, the cart with live pricing and versioning, order history, tracking and cancellation, the background order simulator, and (Phase 4) order preview, single-use time-limited confirmations bound to the user and the exact cart version, atomic order placement, a backend-enforced two-confirmation challenge for orders above Rs 2,000 (an identical retry cannot satisfy it), and re-validation of diet, allergens, availability, delivery and prices at placement. Tested on SQLite and on a real local PostgreSQL database; the Phase 4.1 hardening of the high-value step is included. **Phase 6** added Genie, the conversational agent (Gemini native function calling, a server-controlled approval state machine, session constraints, a free-tier request limiter, a chat API with SSE). **Phase 5** added the remote MCP server (`/mcp`, Streamable HTTP, Bearer authentication, eight typed tools with structured output and structured errors), reusing those services unchanged.
 
-**Not implemented:** durable conversational memory, the frontend, SSE/WebSocket tracking, agent-level prompt-injection testing, evaluations, deployment (including HTTPS and public-host configuration for `/mcp`) and rate limiting. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
+**Not implemented:** durable conversational memory, SSE/WebSocket order tracking (the web app polls instead), agent-level prompt-injection testing, evaluations, deployment (including HTTPS and public-host configuration for `/mcp`) and rate limiting. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
 
 ## Setup
 
@@ -467,7 +467,99 @@ All on Windows. **Nothing was written to Neon**; the PostgreSQL tests use the gu
 * Prompt-injection resistance is proven for the code layer (nothing in data can place, approve, address-change or call tools). How well the model itself resists manipulation is untested at scale (Phase 8).
 * The conversation and tool results, including cart and order details, are sent to Google's Gemini API. Review Google's free-tier data-use terms before putting real users or real addresses through it.
 * No rate limiting per user (only the global model-quota limiter), no HTTPS handling, no deployment, no frontend. FastMCP's process-wide logging setup still needs a deployment review (Genie logs through its own logger so its lines are not lost).
-* The hidden evaluator's expectations for the agent are unverified; the project is **not competition-ready** until Phases 7 and 8 and deployment are done.
+* The hidden evaluator's expectations for the agent are unverified; the project is **not competition-ready** until Phase 8 (evaluation) and deployment are done.
+
+### Frontend (Phase 7)
+
+A React + TypeScript (strict) + Vite + Tailwind CSS app in `frontend/`. It talks only to the real backend: nothing on screen is mocked, and every tool-trace row, card, cart line and order status comes from a real SSE event or REST response.
+
+**Stack (exact versions in `frontend/package.json`, lockfile committed):** React 19, TypeScript 6 (`strict`, `noUncheckedIndexedAccess`), Vite 8, Tailwind CSS 4, React Router 7, Lucide icons, `react-markdown` (safe subset), native `fetch` (no HTTP library), Vitest + React Testing Library, Playwright. All free and open source; no paid service, font, image or analytics.
+
+#### Run it (development)
+
+```powershell
+# Terminal 1 - backend (from backend/, with your ignored .env in place)
+..\.venv\Scripts\python -m uvicorn app.main:app --port 8000
+
+# Terminal 2 - frontend (from frontend/)
+npm ci
+npm run dev          # http://localhost:5173 ; /api is proxied to http://127.0.0.1:8000
+```
+
+| Command | What it does |
+|---|---|
+| `npm run typecheck` | `tsc --noEmit` (strict) |
+| `npm run lint` | ESLint (typescript-eslint, react-hooks) |
+| `npm test` | Vitest + React Testing Library |
+| `npm run build` | type-check, then production build into `dist/` (ignored by git) |
+| `npm run e2e` | Playwright journeys (starts its own isolated backend and dev server, see below) |
+
+**Configuration.** `VITE_API_BASE_URL` (optional, default empty = same origin): set it only for a deployment where the API is on another origin; that deployment would then need a narrowly scoped CORS rule on the backend, which this phase did **not** add because the dev proxy makes it unnecessary. `VITE_DEV_PROXY_TARGET` (dev server only, default `http://127.0.0.1:8000`) is read by Vite's config, never bundled. No secret belongs in any `VITE_*` variable (they are public by design); the build contains none.
+
+#### Authentication and session
+
+Register, log in, log out, protected routes, and a clear "session expired" message when any call returns 401 with a token. The Bearer token lives **in memory and in `sessionStorage`** (so a reload keeps you signed in and closing the tab ends the session). That is a deliberate trade-off: `sessionStorage` can be read by any script on this origin, so the app renders no untrusted HTML (Markdown is allow-listed, raw HTML is dropped, only `http(s)` links are active, images are never loaded), and the token is never put in a URL, a log line or an event. Logout and session expiry clear the token, abort any stream, and remount all per-user state, so nothing carries over to the next account. Conversation references in `localStorage` are keyed by user id.
+
+#### What the screens do
+
+* **Chat** (`/`): Enter sends, Shift+Enter inserts a newline, a stop button aborts the wait, 4,000-character limit shown, scroll follows the newest message only while you are near the bottom ("Jump to latest" otherwise). Starter prompts on an empty conversation. The user's diet, allergies and budget are always visible and always applied.
+* **Streaming:** `POST /api/chat` is consumed with `fetch` and a spec-following SSE parser (`src/api/sse.ts`): split chunks, split UTF-8 characters, CRLF/LF/CR, comments, malformed or unknown events (counted and ignored). A reducer (`hooks/chatState.ts`) drops replays and events from other conversations. The assistant text arrives as one block per model reply (the backend buffers model text on purpose, see Genie above), not token by token.
+* **Live tool trace:** each tool call shows a plain-language label, a running/done/failed/blocked status, the real duration and the server's one-line summary; "Technical details" shows the real tool name, validated arguments, and whether it is a public MCP tool, a Genie-internal tool, or the deterministic checkout. Refused calls (for example an allergen conflict) are shown as "Blocked by a safety check", not as failures. Model reasoning is never shown (none is sent).
+* **Cards:** search and menu results are shown as restaurant and dish cards, re-read through the REST endpoints with the same arguments Genie used, so they are real, current and carry real Add buttons. No photos, ratings or discounts are invented (the dataset has none); cards use a small icon, a vegetarian/egg/non-veg mark with a text alternative, and the listed allergens.
+* **Live cart:** a right-hand panel (desktop) or a bottom sheet with a floating cart bar (below 1024 px). Genie's `cart_updated` events and the +/- / remove / clear controls (existing REST endpoints) feed one version-guarded store: an older cart version never overwrites a newer one, nothing is applied optimistically, and no amount is computed in the browser (server decimal strings, formatted with Indian digit grouping). The Checkout button sends the message "Checkout please.", which the backend answers with a real order preview and **no model call** (so it also works when the free AI quota is used up).
+* **Approval cards:** the preview becomes a card bound to the server's `approval_id`. **Approve** and **Not now** send that exact id (with the decision) back through `POST /api/chat`; the browser never calls `place_order` or any MCP endpoint, never approves on its own, disables the buttons while a decision is in flight, and withdraws the card when the cart changes, the approval is replaced or expired, or the server reports it invalid. Above ₹2,000 the server asks again: a **new, distinct** "High-value order: confirm again" card with a **new** approval id appears, and the first card is marked as approved-and-settled. "Order placed" is shown only after the server's `order_placed` event; if the connection drops mid-approval the card says the outcome is unknown and points to Orders instead of guessing.
+* **Orders** (`/orders`): list, timeline PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED (or Cancelled), and cancellation behind an explicit confirmation dialog (offered only while the server says the order is cancellable). **Tracking is polling, not streaming:** the backend has no order-status SSE or WebSocket, so the page polls every 3 s, only while an order is in progress and the tab is visible, and stops at a terminal state. This is a functional fallback; real push updates would need a new backend endpoint (not built).
+* **Profile** (`/profile`): city, address, diet, allergens, default budget, with the same validation as registration. Saving a profile makes any waiting approval stale on the server.
+
+**Errors and quota.** `/api/chat/status` and error codes drive the banners: "Daily free AI limit reached" (no invented countdown, no paid-upgrade suggestion), busy/unavailable states, and a "Check what happened" button after an interrupted stream. That button re-sends the **same** `client_message_id`, so the server replays the turn instead of acting twice; the browser never retries a request automatically and uses a fresh id for every intentional message. A conversation the server no longer has (conversations live in server memory only) produces a plain message, and its stale reference is removed. The UI never claims chat history is durable.
+
+**Accessibility and responsiveness.** Semantic landmarks, labelled form fields with associated error text, visible focus rings, a skip link, live regions for the transcript and quantity changes, dialogs with focus trap / Escape / focus return, reduced-motion support, meaning never carried by colour alone. Layout: three columns (conversations | chat | cart) at 1024 px and up; below that, conversations in a left drawer and the cart in a bottom sheet. Playwright checks 360, 390, 768, 1024 and 1440 px for horizontal overflow and cart reachability. No automated accessibility audit (for example axe) was run; the points above are by construction plus the keyboard test, and a manual screen-reader pass was **not** done.
+
+#### Frontend tests (what was actually run)
+
+* **Vitest + React Testing Library:** 93 tests in 9 files: SSE parsing at every byte boundary and with split multi-byte characters, `streamChat` (header-only token, malformed/unknown events, interruption, pre-stream errors, abort, no retry), API error shapes and 401 handling, currency and validation, the chat reducer (ordering, replay and cross-conversation drops, tool lifecycle, approval lifecycle, high-value second card, stale-cart withdrawal, expiry, unknown outcome, quota), safe Markdown against script/img/`javascript:` content, the approval card (buttons, duplicate-click disabling, every settled state, high-value card), order timeline, cancel visibility, bounded and visibility-aware polling, and cancellation confirmation, plus whole-app flows (login validation, logout cleanup, session expiry, duplicate-send prevention, unique message ids, approve through `/api/chat`, stale-cart withdrawal, quota banner, interrupted stream plus same-id recovery, missing conversation, per-user conversation lists). These use a fake `fetch`; they do not prove backend behaviour.
+* **Playwright (19 journeys, Chromium only):** run against the **real backend application** on a throwaway SQLite database seeded with the real dataset, behind the real Vite dev server. Only the language model is scripted (`backend/tests/e2e_server.py`, a test-only launcher that is not part of the application). The journeys assert backend state through the REST API, not just text: registration and protected routes; search cards and cart edits through Genie and through the controls staying in sync; checkout creating exactly one order even on a double click, then deterministic tracking and cancellation with and without confirming; a ₹2,454 order needing two distinct approvals; an allergen-incompatible dish refused with an empty cart, a cart change after the preview withdrawing the approval, and declining placing nothing; a forged approval id placing nothing; quota exhaustion with checkout still working; a dropped connection reported once with no retry; and layout at five widths plus a keyboard-only send.
+* **Not covered:** Firefox/Safari, real Gemini through the browser (no live Gemini request was made in Phase 7), load, automated accessibility audit, and a deployed environment.
+
+#### Manual testing guide (PowerShell, isolated local database, no real credentials)
+
+This starts the same isolated backend the Playwright tests use (a throwaway SQLite database seeded from `data/`, a scripted model; it cannot reach Neon or Gemini), then the web app against it.
+
+```powershell
+# Terminal 1 - from the repo root
+cd backend
+..\.venv\Scripts\python -m tests.e2e_server --port 8765
+
+# Terminal 2
+cd frontend
+$env:VITE_DEV_PROXY_TARGET = "http://127.0.0.1:8765"
+npm run dev            # open http://localhost:5173
+```
+
+Register any new account on the Register page (for example `you@example.com`, any password of 8+ characters; the database is deleted when the server stops). Without a real model key the chat answers come from a **scripted** model: queue replies with `Invoke-RestMethod -Method Post http://127.0.0.1:8765/__e2e/script -ContentType application/json -Body '{"steps":[{"calls":[{"name":"add_to_cart","args":{"dish_id":"D0001","quantity":1}}]},{"say":"Added."}]}'`, then type any message. The cart, **Checkout**, approval cards and orders are all real and need no script. To step an order forward: `Invoke-RestMethod -Method Post "http://127.0.0.1:8765/__e2e/tick?frm=PLACED"` (then `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY`).
+
+Dataset dishes useful for manual checks (Bengaluru): `D0001` Mysore Masala Dosa ₹343 (veg, restaurant R001); `D0603` Aloo Paratha ₹409 (veg, R025; six of them are ₹2,454, above the ₹2,000 threshold); `D0010` Lemon Rice contains peanut (register with a peanut allergy and try to add it). There is no vegetarian biryani under ₹300 in Bengaluru in this dataset.
+
+**Real model with a persistent local database.** `python scripts/run_local_manual.py --port 8000` runs the real app with your `.env` Gemini key on a SQLite file at `.local/manual/twiggy_manual.db` (gitignored; Neon is never used). Accounts, Argon2id password hashes, profiles, carts and orders survive restarts, so you register once; chats stay in memory and are lost on restart. Startup only migrates and upserts the dataset (never deletes). `--db temp` uses a throwaway file instead; to start fresh, stop the server and delete the `.db` file. `--daily-budget N` caps Gemini requests per day (default 40).
+
+To use the **real** model instead, run the normal backend (`uvicorn app.main:app --port 8000`) with `GEMINI_API_KEY` in your ignored `.env` (see Genie above); this spends free-tier requests. To see the tool calls, open "Technical details" under any "What Genie did" row; raw events are visible in the browser's Network tab for `/api/chat`.
+
+#### Frontend limitations
+
+Order tracking is polling (3 s), not push; the assistant's text is buffered per model reply, not token-streamed; conversations live in backend memory and a restart clears them (the list in the sidebar only remembers ids and titles in this browser); the session token sits in `sessionStorage` (XSS trade-off above); only Chromium was automated; no deployment, HTTPS or CORS configuration exists yet; no automated accessibility audit; no real-device mobile testing (viewport emulation only).
+
+#### Phase 7.1: search discipline and honest cards
+
+Found in manual testing with the real model: a non-vegetarian user asked for "a vegetarian biryani under ₹300" and got repeated searches, unrelated and over-budget cards, an egg dish, and a step-limit message. The dataset has **no biryani in Bengaluru at all** (all 350 biryani dishes are in Hyderabad, Chennai and Mumbai), so "no exact match" was the right answer; the model never got to say it. Now, in code (not only in the prompt):
+
+* **Stated limits are applied to every search and menu call**, whatever the model passes: allergies are added, an explicit "vegetarian / Jain / eggetarian" request narrows the stored diet for the conversation (a later "non-veg" lifts only that narrowing; the stored diet and allergies always apply, and nothing here can broaden them), and a stated budget caps the price of any single dish. The model can tighten but never loosen them. The filters are visible in the tool trace arguments.
+* **Search discipline:** an identical (or `limit`/`sort`-only different) search or menu call in one message is refused; at most 3 searches and 2 menus per message; menus only for restaurants a search returned (or whose id the user typed); an empty result tells the model to try at most one alternative with the same limits and then answer. Refusals do not spend the tool-call budget. The 8-model-call limit and the free-tier limiter are unchanged.
+* **Graceful step limit:** if the model still runs out of steps, the reply lists what was searched, the limits kept, and the real results of the last search that found matches (or says none did), and states that nothing was placed.
+* **Cards:** a card list is re-fetched with the tool call's filters, then filtered again in the browser against them (price in paise, diet, allergens), so an over-budget, egg-in-vegetarian or allergen dish can never be drawn as a match. Each list shows chips of the filters it was fetched with, says when restaurants were matched by name only, and labels a menu as "not a list of recommendations".
+
+**Checkout button (7.1b):** the button used to be disabled, with no explanation, whenever Genie was still finishing a reply, which happens right after it adds an item because the cart updates mid-reply. One click now queues a single checkout request that is sent automatically when the reply ends (button: "Preparing your order preview…"); rapid clicks make one request; a cart that cannot be checked out says why when pressed. It still only requests a preview through the deterministic shortcut.
+
+Tests: 25 backend tests (`tests/test_genie_search.py`, scripted model) and 10 frontend tests (`Cards.test.tsx`) plus one Playwright journey. Limits: the diet/budget wording is matched by simple patterns (for example "under 300" is read as an order total and also caps dish prices); phrases outside those patterns still rely on the model passing the right arguments. Profile allergies are applied by the backend and are not repeated as chips.
 
 ### PostgreSQL integration tests
 
@@ -493,7 +585,7 @@ It creates a non-superuser role `twiggy_test` with a random password, the databa
 
 ### Testing and its limits
 
-Last run: **1450 passed, 0 failed, 0 skipped** in about 8 minutes (`python -m pytest` in `backend/`, with `TEST_DATABASE_URL` set so the 56 PostgreSQL tests run too; without it those are reported as skipped, never as passed). Phase 6 added 429 tests (none calls Gemini). Phase 5 added 197 tests, and the suite is slower than before (99 s) because the new suites start real HTTP servers. Phase 4 added 83 tests (52 checkout, 18 high-value, 13 PostgreSQL) and Phase 4.1 added 22 more (14 high-value challenge tests on SQLite, 8 on PostgreSQL), after rewriting the high-value tests that had encoded the unsafe same-id second call. Mutation checks: Phase 4 broke 17 scenarios (16 unique code sites): 16 scenarios detected, 1 survived (removing only the confirmation-row lock, which is defence in depth because the user-row lock already serialises everything). Phase 4.1 broke 15 scenarios (16 sites, one scenario touching two): 14 were detected at first and the survivor (the check that a challenge matches the original preview) exposed a missing test, which was added; with it, 15 of 15 are detected. All mutated code was restored and verified. Phase 5's 14 negative checks are described in the MCP section above. The earlier phases' mutation checks are described in earlier history, not repeated here.
+Last run (Phase 7.1): **1495 passed, 0 failed, 0 skipped** in about 8 minutes (`python -m pytest` in `backend/`, with `TEST_DATABASE_URL` set so the 56 PostgreSQL tests run too; without it those are reported as skipped, never as passed). Phase 6 added 429 tests (none calls Gemini). Phase 5 added 197 tests, and the suite is slower than before (99 s) because the new suites start real HTTP servers. Phase 4 added 83 tests (52 checkout, 18 high-value, 13 PostgreSQL) and Phase 4.1 added 22 more (14 high-value challenge tests on SQLite, 8 on PostgreSQL), after rewriting the high-value tests that had encoded the unsafe same-id second call. Mutation checks: Phase 4 broke 17 scenarios (16 unique code sites): 16 scenarios detected, 1 survived (removing only the confirmation-row lock, which is defence in depth because the user-row lock already serialises everything). Phase 4.1 broke 15 scenarios (16 sites, one scenario touching two): 14 were detected at first and the survivor (the check that a challenge matches the original preview) exposed a missing test, which was added; with it, 15 of 15 are detected. All mutated code was restored and verified. Phase 5's 14 negative checks are described in the MCP section above. The earlier phases' mutation checks are described in earlier history, not repeated here.
 
 Unit tests use throwaway SQLite files only. `tests/conftest.py` forces `DATABASE_URL` to SQLite and `JWT_SECRET_KEY` to a fake test value before the app loads, and refuses any non-SQLite URL, so neither Neon nor the real signing secret is reachable from the tests. Foreign keys are enabled per test connection with `PRAGMA foreign_keys=ON`. Migrations run with SQLite's default setting (tables are recreated there) and are followed by `PRAGMA foreign_key_check`.
 
@@ -519,6 +611,7 @@ There are no shared test accounts and no credentials in this repository. Create 
 | 2026-12-24 | Claude Code (Claude Sonnet 5.5) | Commit-attribution configuration: added project `.claude/settings.json` so Claude Code adds no `Co-Authored-By` trailer, footer or session link to future commits and pull requests. Git author is set to the repository owner. No application code changed. | Configuration chosen and requested by the author |
 | 2026-12-24 | Claude Code (Claude Sonnet 5.5) | Phase 5: implemented the remote MCP server (`backend/app/mcp/`: Bearer authentication in front of the official SDK, eight tools over the existing services, structured error results, method gate, host/origin configuration), wired its lifecycle into the FastAPI app, pinned `mcp==1.30.0`, added `scripts/mcp_client_example.py`, wrote 197 tests (including real-HTTP official-client suites and 11 real-PostgreSQL concurrency tests), ran 14 negative checks (two survived at first and led to two added tests), a 15-check live smoke test and a read-only Neon verification, and updated the docs. No schema change, no write to Neon, no commit. | To be reviewed by the author |
 | 2026-12-24 | Claude Code (Claude Sonnet 5.5) | Phase 6: implemented Genie (`backend/app/agent/`, `backend/app/api/chat.py`, `backend/app/schemas/chat.py`): Gemini native function calling via the pinned `google-genai` SDK, a custom async agent loop, MCP integration through the official client, internal cart tools, in-memory conversations, a deterministic approval state machine with the two-step high-value flow, session allergy and budget enforcement, a free-tier request limiter and an SSE chat API; wrote 429 tests with a scripted model (9 of them on real PostgreSQL), ran 10 negative checks (all detected), fixed several bugs in my own code that the tests found, and ran a limited live verification against the real free-tier model (24 of 30 allowed requests; the key was read from `.env` by the application only and never printed). No schema change, no write to Neon, no commit. | To be reviewed by the author |
+| 2026-12-24 | Claude Code (Claude Sonnet 5.5) | Phase 7: built the React + TypeScript frontend (`frontend/`: auth, profile, streaming chat over a fetch-based SSE parser, live tool trace, restaurant/dish cards, live cart, approval and high-value cards, orders with polled tracking and cancellation, responsive layout), added a deterministic checkout shortcut to the Genie orchestrator (so checkout needs no model call), a test-only backend launcher with a scripted model (`backend/tests/e2e_server.py`), 74 Vitest tests and 14 Playwright journeys; found and fixed a stale-cart-version bug in my own approval handling through the tests. No schema change, no write to Neon, no live Gemini request, no commit. | To be reviewed by the author |
 
 ### Note on commit attribution and AI disclosure
 

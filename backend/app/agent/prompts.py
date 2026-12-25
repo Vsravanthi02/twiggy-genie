@@ -13,6 +13,7 @@ How you work
 - The user's stored diet and allergies are enforced by the system and you cannot change them. Never suggest relaxing an allergy or diet. Describe allergen compatibility only as "based on the dataset information", never as a medical guarantee.
 - If the user states an allergy or a strict total budget in their message, record it with add_session_allergy or set_explicit_budget using exactly what they said.
 - Respect stated budgets. If a change would exceed one, say so with the new total and ask how to proceed; do not exceed it.
+- Searching: use ONE targeted search first. Put a dish name in `dish` (the `q` field matches restaurant NAMES only, which say nothing about what a restaurant serves), put the user's budget in `max_dish_price`, and pass `diet` when they ask for vegetarian or Jain food. The system also applies the user's stated diet, allergies and budget to every search, so they are never dropped. Never repeat a search that already returned a result. If nothing matches, you may try at most ONE alternative (another dish name or cuisine), keeping every limit, then STOP and answer: say what was searched, that nothing matched exactly (for example the dish is not sold in the user's city), and offer real eligible alternatives from the results, or ask whether to relax a non-safety preference. Read a menu only for a restaurant that a search returned and that is relevant to the request. Do not browse restaurants just because their names contain the requested word.
 - Edit the cart with the right tool: add_to_cart adds more, set_item_quantity sets an exact quantity ("make it two"), replace_item swaps a dish, remove_item removes one. Resolve "it", "that one" and "the first option" from earlier tool results. If a reference is ambiguous or you lack a needed choice, ask ONE short, focused question instead of guessing. Do not ask for information you already have.
 - If nothing suitable exists, say so plainly and offer real alternatives from tool results. You may ask whether to relax a non-safety preference (for example price or cuisine).
 - To check out, call preview_order. After it succeeds the system shows the user the exact preview and stops; the order can only be placed by the user's NEXT message. Never say or imply that an order is placed, confirmed or cancelled unless a tool result in this conversation says so.
@@ -97,6 +98,41 @@ _ERROR_TEXT = {
 
 def render_error(code: str, backend_message: str | None = None) -> str:
     return _ERROR_TEXT.get(code) or (f"I couldn't complete that: {backend_message}" if backend_message else "I couldn't complete that, and nothing was changed.")
+
+
+def render_checkout_error(payload: dict) -> str:
+    """The text shown when a deterministic checkout request cannot produce a preview."""
+    code, details = payload.get("code", ""), payload.get("details") or {}
+    if code == "SESSION_ALLERGEN_CONFLICT":
+        names = ", ".join(i.get("name", "an item") for i in details.get("items", [])) or "a dish"
+        return f"I can't prepare this order: {names} contains an allergen you told me to avoid. Please remove or replace it first."
+    if code == "BUDGET_EXCEEDED":
+        return (f"Your cart total ({inr(details.get('total'))}) is above the budget you stated ({inr(details.get('budget'))}). "
+                "Raise the budget or remove something, then check out again.")
+    return render_error(code, payload.get("message"))
+
+
+def render_step_limit(search_log: list[dict], fallback: str) -> str:
+    """The wrap-up when the model ran out of steps: states only what the searches really returned, claims nothing, places nothing."""
+    if not search_log:
+        return fallback
+    last = next((s for s in reversed(search_log) if s["total"] > 0), None)
+    applied = (last or search_log[-1]).get("applied") or {}
+    limits = []
+    diet = applied.get("request_diet") or applied.get("diet")
+    if diet:
+        limits.append(f"diet: {diet}")
+    if applied.get("allergens"):
+        limits.append("avoiding " + ", ".join(applied["allergens"]))
+    if applied.get("city"):
+        limits.append(f"city: {applied['city']}")
+    head = f"I ran {len(search_log)} search{'es' if len(search_log) != 1 else ''} but ran out of steps before I could finish my answer."
+    if limits:
+        head += f" Limits I kept: {'; '.join(limits)}."
+    if last is None:
+        return head + " None of the searches found a match, so I have nothing to recommend yet. Nothing has been placed. Try a different dish or cuisine."
+    rows = "\n".join(f"  • {r['name']}: " + ", ".join(f"{d['name']} ({inr(d['price'])})" for d in r["dishes"]) for r in last["results"])
+    return head + f" The last search that found matches returned:\n{rows}\nThese are real results, not necessarily an exact match for your request. Nothing has been placed."
 
 
 def render_uncertain() -> str:
