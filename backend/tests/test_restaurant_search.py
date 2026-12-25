@@ -63,7 +63,9 @@ def test_default_search_matches_the_brute_force_answer(shop_client, shop_user, c
 def test_applied_restrictions_are_reported(shop_client, shop_user):
     user = shop_user(city="Bengaluru", diet="veg", allergens=["peanut"])
     applied = search(shop_client, user, diet="veg", exclude_allergens=["Soya"]).json()["applied"]
-    assert applied == {"city": "Bengaluru", "diet": "veg", "request_diet": "veg", "allergens": ["peanut", "soy"], "include_closed": False}
+    cuisines = ["Biryani", "Chinese", "Desserts", "Healthy", "North Indian", "Seafood", "South Indian", "Street Food"]
+    # dish_category and available_cuisines are additive (Phase 8.5); every pre-existing key and value is unchanged
+    assert applied == {"city": "Bengaluru", "diet": "veg", "request_diet": "veg", "allergens": ["peanut", "soy"], "include_closed": False, "dish_category": None, "available_cuisines": cuisines}
 
 
 def test_user_coordinates_make_the_eta_exact(shop_client, shop_user):

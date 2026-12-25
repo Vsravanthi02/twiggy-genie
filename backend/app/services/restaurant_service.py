@@ -22,6 +22,7 @@ from app.guardrails.dietary import check_diet
 from app.models import Dish, Restaurant, User
 from app.schemas.restaurant import DishSummary, RestaurantResult, RestaurantSearchResponse, SearchApplied
 from app.services import eta_service
+from app.services.food_taxonomy import resolve_category
 from app.services.errors import CommerceError, ErrorCode
 from app.services.query_filters import (
     clean_text, invalid, name_contains_all, parse_allergen_filter, parse_choice, parse_diet_filter, parse_int,
@@ -81,7 +82,10 @@ def search_restaurants(
         target_city = cities.get(requested_city.lower())
         if target_city is None:
             raise invalid(f"Unsupported city. Supported cities: {', '.join(sorted(cities.values()))}.", "city")
-    applied = SearchApplied(city=target_city or "", diet=user.diet, request_diet=request_diet, allergens=allergens, include_closed=include_closed)
+    cuisines = set(db.scalars(select(Restaurant.cuisine).distinct()))
+    category = resolve_category(dish, cuisines)  # "dessert" / "chinese food" -> the cuisine whose restaurants sell that family (dataset taxonomy)
+    applied = SearchApplied(city=target_city or "", diet=user.diet, request_diet=request_diet, allergens=allergens, include_closed=include_closed,
+                            dish_category=category, available_cuisines=sorted(cuisines))
 
     def empty() -> RestaurantSearchResponse:
         db.rollback()
@@ -111,6 +115,9 @@ def search_restaurants(
         dish_stmt = dish_stmt.where(Dish.price <= max_dish_price)
     dish_clause = name_contains_all(Dish.name, dish)
     if dish_clause is not None:
+        if category:  # a category word matches by name OR by the cuisine that sells that family; a specific dish name behaves exactly as before
+            in_category = [r.id for r in restaurants if r.cuisine == category]
+            dish_clause = dish_clause | Dish.restaurant_id.in_(in_category)
         dish_stmt = dish_stmt.where(dish_clause)
     by_restaurant: dict[str, list[Dish]] = defaultdict(list)
     for d in db.scalars(dish_stmt.order_by(Dish.id)):

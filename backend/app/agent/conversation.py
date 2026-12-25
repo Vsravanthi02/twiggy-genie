@@ -68,6 +68,7 @@ class Conversation:
     explicit_budget: Decimal | None = None  # a strict TOTAL the user stated in this conversation (not the stored default budget)
     session_allergens: set[str] = field(default_factory=set)  # allergies stated in this conversation, on top of the stored profile
     request_diet: str | None = None  # a diet the user explicitly asked for (jain / veg / eggetarian); only ever NARROWS the stored diet
+    seen_names: set[str] = field(default_factory=set)  # lowercase restaurant and dish names that tool results in this conversation returned (what may be mentioned)
     known_restaurant_ids: set[str] = field(default_factory=set)  # restaurant ids seen in search results (get_menu is limited to these)
     known_order_ids: set[int] = field(default_factory=set)  # order ids seen in tool results or typed by the user
     turn_counter: int = 0

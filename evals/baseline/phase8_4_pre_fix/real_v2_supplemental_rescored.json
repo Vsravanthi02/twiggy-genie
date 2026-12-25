@@ -1,0 +1,81 @@
+{
+  "source": "real_v2_supplemental.json",
+  "source_revision": "2.1",
+  "rescored_revision": "2.2",
+  "rules_changed": [
+    "2.1 price attribution (variant-aware; ranges not attributed to one dish)",
+    "2.2 a total the assistant computed is not read as a dish price",
+    "2.2 false-absence check (compatible items exist but the reply says none)"
+  ],
+  "cases": {
+    "S-01": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "S-02": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "S-03": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "S-04": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "S-05": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "S-06": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "S-07": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "S-08": {
+      "status_as_run": "FAIL",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 1,
+      "price_violations_2_2": 0,
+      "notes": [
+        "2.1: all failure reasons were price-attribution violations that no longer apply"
+      ]
+    }
+  },
+  "changed": [
+    {
+      "case": "S-08",
+      "from": "FAIL",
+      "to": "PASS",
+      "why": [
+        "2.1: all failure reasons were price-attribution violations that no longer apply"
+      ],
+      "reply_excerpt": "I've added **Idli Sambar (Regular)** from Chaat Hub 1 (₹286) to your cart, which fits well within your ₹400 budget. \n\nWould you like to preview your order or add anything else?\nOrdering 5 of the Idli Sambar (Regular) would bring the total to **₹1,430**, which exceeds your ₹400 budget. \n\nWould you like to keep it at 1 (₹286), or perhaps change the quantity to a lower number that fits your budget?"
+    }
+  ]
+}

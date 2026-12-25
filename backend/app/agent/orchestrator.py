@@ -17,6 +17,7 @@ import time
 from datetime import datetime, timezone
 
 from app.agent import confirmation_gate as gate
+from app.agent import grounding
 from app.agent import constraints, prompts
 from app.agent.conversation import ApprovalState, Conversation, ProcessedTurn
 from app.agent.errors import AgentError, GenieUnavailable
@@ -215,6 +216,7 @@ class GenieTurn:
         contents = [llm.user_content(text)]
         self._turn_contents = contents
         final: str | None = None
+        rewritten = False
         for _ in range(settings.max_llm_calls_per_turn):
             if turn.cancel_requested:
                 self.status = "cancelled"
@@ -232,6 +234,16 @@ class GenieTurn:
                 if constraints.unsupported_success_claim(final, order_status_seen=turn.order_status_seen, cancel_succeeded=turn.cancel_succeeded):
                     logger.warning("blocked an unsupported success claim conv=%s turn=%s", conv.id[:8], turn.id)
                     final = constraints.SAFE_NO_CLAIM_TEXT
+                    contents[-1] = llm.model_text_content(final)
+                bad = grounding.ungrounded(final, await grounding.get_index(rt), conv.seen_names, text)
+                cause = grounding.invents_a_cause(final, turn.search_log, [t["name"] for t in turn.metrics["tools"]])
+                if bad or cause:
+                    turn.metrics["grounding_rewrites"] = turn.metrics.get("grounding_rewrites", 0) + 1
+                    if not rewritten:  # show the model its mistake once (it costs one more model request and counts toward the step limit)
+                        rewritten = True
+                        contents.append(llm.user_content(grounding.correction(bad, cause)))
+                        continue
+                    final = grounding.drop_problem_sentences(final, bad, cause)  # still wrong after the rewrite: remove those sentences ourselves
                     contents[-1] = llm.model_text_content(final)
                 self._say(final)
                 break

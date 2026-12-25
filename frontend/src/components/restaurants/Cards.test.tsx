@@ -82,4 +82,14 @@ describe('recommendation cards after the REST re-fetch', () => {
     expect(await screen.findByText('Gulab Jamun')).toBeInTheDocument()
     expect(screen.getByText(/not a list of recommendations/)).toBeInTheDocument()
   })
+
+  it('says when a category word in the search was understood as a cuisine, and still re-checks the dishes against the filters', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => Promise.resolve(json(url.includes('/api/cart') ? cart : {
+      results: [rest('R9', 'Sweet Co 9', [dish('D9', 'Gulab Jamun', '124.00'), dish('D8', 'Rasmalai', '399.00')])], total: 1, limit: 5, offset: 0,
+      applied: { city: 'Bengaluru', diet: 'veg', request_diet: 'veg', allergens: ['tree_nut'], include_closed: false, dish_category: 'Desserts', available_cuisines: ['Desserts'] } }))))
+    wrap(<SearchResults args={{ dish: 'dessert', max_dish_price: 150, diet: 'veg' }} />)
+    expect(await screen.findByText('Gulab Jamun')).toBeInTheDocument()
+    expect(screen.queryByText('Rasmalai')).toBeNull() // over the stated price: never drawn as a match
+    expect(screen.getByText(/understood as a food category: showing dishes from Desserts restaurants/)).toBeInTheDocument()
+  })
 })

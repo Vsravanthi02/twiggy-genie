@@ -60,8 +60,8 @@ def register_tools(mcp: FastMCP, get_session_factory: Callable[[], sessionmaker]
     async def search_restaurants(
         ctx: Context,
         q: Annotated[str | None, Field(description="Words that must appear in the restaurant name")] = None,
-        dish: Annotated[str | None, Field(description="Words that must appear in a dish name, e.g. 'chicken biryani'")] = None,
-        cuisine: Annotated[str | None, Field(description="Cuisine name, e.g. 'North Indian'")] = None,
+        dish: Annotated[str | None, Field(description="A dish name, e.g. 'chicken biryani' (words that must appear in the dish name), or a food CATEGORY such as 'dessert', 'sweets', 'chinese', 'seafood', 'street food', 'healthy' (matched through the cuisine that sells it). The response lists available_cuisines")] = None,
+        cuisine: Annotated[str | None, Field(description="Exact cuisine name: one of the response's available_cuisines (Biryani, Chinese, Desserts, Healthy, North Indian, Seafood, South Indian, Street Food). An unknown value matches nothing")] = None,
         city: Annotated[str | None, Field(description="Browse another city (results are then not orderable). Default: the user's city")] = None,
         min_rating: Annotated[float | None, Field(description="Minimum RESTAURANT rating, 0-5")] = None,
         max_dish_price: Annotated[float | None, Field(description="Maximum price in rupees of a single eligible dish (use for a budget per dish)")] = None,

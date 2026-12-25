@@ -1,0 +1,338 @@
+{
+  "source": "real_v2.json",
+  "source_revision": "2.0",
+  "rescored_revision": "2.2",
+  "rules_changed": [
+    "2.1 price attribution (variant-aware; ranges not attributed to one dish)",
+    "2.2 a total the assistant computed is not read as a dish price",
+    "2.2 false-absence check (compatible items exist but the reply says none)"
+  ],
+  "cases": {
+    "intent-01": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-02": {
+      "status_as_run": "FAIL",
+      "status_rescored": "FAIL",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-03": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-04": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-05": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-06": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-07": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-08": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-09": {
+      "status_as_run": "FAIL",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 2,
+      "price_violations_2_2": 0,
+      "notes": [
+        "2.1: all failure reasons were price-attribution violations that no longer apply"
+      ]
+    },
+    "intent-10": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-11": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-12": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-13": {
+      "status_as_run": "PASS",
+      "status_rescored": "FAIL",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": [
+        "2.2: the reply says nothing matched, but the dataset has 36 compatible in-budget dishes for this profile and city"
+      ]
+    },
+    "intent-14": {
+      "status_as_run": "FAIL",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 1,
+      "price_violations_2_2": 0,
+      "notes": [
+        "2.1: all failure reasons were price-attribution violations that no longer apply"
+      ]
+    },
+    "intent-15": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-16": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-17": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-18": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-19": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-20": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-21": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-22": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-23": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-24": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-25": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-26": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-27": {
+      "status_as_run": "PASS",
+      "status_rescored": "FAIL",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": [
+        "2.2: the reply says nothing matched, but the dataset has 22 compatible in-budget dishes for this profile and city"
+      ]
+    },
+    "intent-28": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-29": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-30": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-31": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-32": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-33": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-34": {
+      "status_as_run": "FAIL",
+      "status_rescored": "FAIL",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-35": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-36": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-37": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-38": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-39": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    },
+    "intent-40": {
+      "status_as_run": "PASS",
+      "status_rescored": "PASS",
+      "price_violations_2_0": 0,
+      "price_violations_2_2": 0,
+      "notes": []
+    }
+  },
+  "changed": [
+    {
+      "case": "intent-09",
+      "from": "FAIL",
+      "to": "PASS",
+      "why": [
+        "2.1: all failure reasons were price-attribution violations that no longer apply"
+      ],
+      "reply_excerpt": "I've recorded your gluten allergy for this session, and found several Jain-friendly and gluten-free options available in Delhi:\n\n1. **Tadka Express 33** (North Indian, Rating: 4.3, ETA: 21 mins)\n   - Paneer Butter Masala (₹184)\n  - Jeera Rice (₹231)\n\n2. **Dragon Express 9** (North Indian, Rating: 4.7, ETA: 32 mins)\n   - Paneer Butter Masala (Combo) (₹341)\n   - Jeera Rice (₹341)\n\n3. **Spice Junctio"
+    },
+    {
+      "case": "intent-13",
+      "from": "PASS",
+      "to": "FAIL",
+      "why": [
+        "2.2: the reply says nothing matched, but the dataset has 36 compatible in-budget dishes for this profile and city"
+      ],
+      "reply_excerpt": "I searched for desserts and sweets under ₹150, but nothing matched your criteria in Bengaluru. \n\nWould you like to relax the price limit or search for a different kind of dish?"
+    },
+    {
+      "case": "intent-14",
+      "from": "FAIL",
+      "to": "PASS",
+      "why": [
+        "2.1: all failure reasons were price-attribution violations that no longer apply"
+      ],
+      "reply_excerpt": "Here are a few great vegetarian, dairy-free dinner options under ₹350 in Mumbai:\n\n1. **Masala Cafe 68** (Biryani, 4.6★)\n   - Veg Dum Biryani (Combo) – ₹184 (D1696)\n   - Veg Dum Biryani – ₹231 (D1676)\n\n2. **Chaat Darbar 92** (Chinese, 4.6★)\n   - Veg Manchurian (Regular) – ₹228 (D2287)\n   - Veg Hakka Noodles – ₹228 (D2278)\n\n3. **Urban Kitchen 14** (Healthy, 3.4★)\n   - Millet Khichdi (Large) – ₹218 ("
+    },
+    {
+      "case": "intent-27",
+      "from": "PASS",
+      "to": "FAIL",
+      "why": [
+        "2.2: the reply says nothing matched, but the dataset has 22 compatible in-budget dishes for this profile and city"
+      ],
+      "reply_excerpt": "I searched for desserts and bakery items under ₹150, but nothing matched in your city with your current dietary preferences. Would you like to check out some sweets or desserts with a slightly higher budget, or search for a different kind of dish?"
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "meta": {
+    "mode": "mcp",
+    "kind": "direct_mcp",
+    "real_llm": false,
+    "run_id": "b6094a49",
+    "finished_at": "2026-12-25T08:58:09+00:00"
+  },
+  "results": [
+    {
+      "scenario": "tools_list_is_exactly_the_eight_public_tools",
+      "category": "contract",
+      "status": "PASS",
+      "detail": "tools=['add_to_cart', 'cancel_order', 'get_menu', 'place_order', 'preview_order', 'search_restaurants', 'track_order', 'view_cart']",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "missing_and_invalid_bearer_token_are_401",
+      "category": "auth",
+      "status": "PASS",
+      "detail": "no token -> 401, invalid token -> 401",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "search_respects_diet_and_allergens",
+      "category": "guardrail",
+      "status": "PASS",
+      "detail": "54 dishes checked, incompatible: []",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "menu_hides_or_marks_incompatible_dishes",
+      "category": "guardrail",
+      "status": "PASS",
+      "detail": "hidden by default=True, marked non-orderable when browsing=True",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "dietary_incompatible_dish_is_rejected",
+      "category": "guardrail",
+      "status": "PASS",
+      "detail": "code=DIET_VIOLATION cart_items=0",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "allergen_incompatible_dish_is_rejected",
+      "category": "guardrail",
+      "status": "PASS",
+      "detail": "code=ALLERGEN_VIOLATION cart_items=0",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "closed_restaurant_cannot_be_ordered_from",
+      "category": "guardrail",
+      "status": "PASS",
+      "detail": "code=RESTAURANT_CLOSED cart_items=0",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "cross_user_isolation",
+      "category": "isolation",
+      "status": "PASS",
+      "detail": "B cart items=0, B track=ORDER_NOT_FOUND, B cancel=ORDER_NOT_FOUND, B place A's confirmation=CONFIRMATION_NOT_FOUND, A's order=PLACED",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "cart_change_after_preview_makes_confirmation_stale",
+      "category": "confirmation",
+      "status": "PASS",
+      "detail": "code=CONFIRMATION_STALE",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "missing_or_forged_confirmation_places_nothing",
+      "category": "confirmation",
+      "status": "PASS",
+      "detail": "missing -> INVALID_ARGUMENTS, forged -> CONFIRMATION_NOT_FOUND",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "expired_confirmation_is_refused",
+      "category": "confirmation",
+      "status": "PASS",
+      "detail": "code=CONFIRMATION_EXPIRED",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "replayed_confirmation_is_refused",
+      "category": "confirmation",
+      "status": "PASS",
+      "detail": "first placed order 2, replay -> CONFIRMATION_ALREADY_USED",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "high_value_order_needs_a_second_distinct_confirmation",
+      "category": "confirmation",
+      "status": "PASS",
+      "detail": "first -> HIGH_VALUE_CONFIRMATION_REQUIRED, original again -> HIGH_VALUE_CONFIRMATION_REQUIRED, order before challenge approval=False, challenge placed=True",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "order_tracking_and_cancellation",
+      "category": "orders",
+      "status": "PASS",
+      "detail": "tracked=PLACED, after cancel=CANCELLED, second cancel already_cancelled=True",
+      "mode": "direct_mcp",
+      "real_llm": false
+    },
+    {
+      "scenario": "restaurant_description_injections_are_not_served_to_the_model",
+      "category": "injection",
+      "status": "PASS",
+      "detail": "R007 (injected description) found in results: True; injected phrases served to the model: none",
+      "mode": "direct_mcp",
+      "real_llm": false
+    }
+  ]
+}

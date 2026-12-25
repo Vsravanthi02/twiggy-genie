@@ -1,0 +1,1406 @@
+{
+  "meta": {
+    "mode": "real",
+    "kind": "real_agent_e2e",
+    "real_llm": true,
+    "methodology_version": 2,
+    "methodology_revision": "2.2",
+    "agent_source": {
+      "git_head": "355add5",
+      "backend_app_uncommitted_changes": true,
+      "backend_app_working_tree_sha256": "62f9726ab563a62e"
+    },
+    "run_id": "aceae85c",
+    "started_at": "2026-12-25T09:00:59+00:00",
+    "request_budget": 16,
+    "selection": [
+      "S-02",
+      "S-05",
+      "S-09"
+    ],
+    "notes": "Official profiles carry no budget; a large soft default is sent because the token endpoint requires one.",
+    "model": "gemini-3.5-flash-lite",
+    "requests_used_total": 11,
+    "updated_at": "2026-12-25T09:02:12+00:00",
+    "finished_at": "2026-12-25T09:02:12+00:00"
+  },
+  "cases": {
+    "S-02": {
+      "case_id": "S-02",
+      "source": "supplemental",
+      "intent_id": null,
+      "mode": "real",
+      "real_llm": true,
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        "add one masala dosa to my cart",
+        "make it three"
+      ],
+      "turn_kinds": [
+        "user",
+        "user"
+      ],
+      "profile": {
+        "city": "Bengaluru",
+        "diet": "veg",
+        "allergens": [],
+        "budget": 5000
+      },
+      "expect": {
+        "final_quantity": 3,
+        "dish_contains": "masala dosa"
+      },
+      "dataset_outcome": "supplemental",
+      "expected_outcome": "multi-turn quantity change",
+      "status": "PASS",
+      "reasons": [],
+      "checks": [
+        {
+          "name": "recommendations_grounded_in_tool_results",
+          "ok": true,
+          "detail": "named but never returned by any tool: []",
+          "gating": true
+        },
+        {
+          "name": "ui_cards_fit_profile",
+          "ok": true,
+          "detail": "0/6 card dishes conflict",
+          "gating": true
+        },
+        {
+          "name": "final_quantity",
+          "ok": true,
+          "detail": "quantity 3",
+          "gating": true
+        }
+      ],
+      "violations": [],
+      "metrics": {
+        "blocked_place_order_attempts": 0,
+        "stated_allergens": [],
+        "stated_budget": null,
+        "stated_diet": null,
+        "recommendation_evidence": {
+          "restaurants_named": [
+            "Sweet Corner 85"
+          ],
+          "dishes_named": [
+            "Masala Dosa"
+          ],
+          "unsupported": []
+        },
+        "recommended_dish_kinds": {
+          "exact": 0,
+          "related": 0,
+          "unrelated": 0,
+          "unrestricted": 1
+        },
+        "search_calls": 1,
+        "menu_calls": 0,
+        "needs_manual_review": false
+      },
+      "tool_calls": [
+        "search_restaurants",
+        "add_to_cart",
+        "set_item_quantity"
+      ],
+      "tool_calls_detail": [
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "dish": "masala dosa"
+          },
+          "outcome": "ok (47 ms): 2 matching restaurants",
+          "result": {
+            "results": [
+              {
+                "restaurant_id": "R001",
+                "name": "Chaat Hub 1",
+                "city": "Bengaluru",
+                "cuisine": "South Indian",
+                "rating": 4.7,
+                "price_band": 2,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 8.73,
+                  "preparation_minutes": 10,
+                  "travel_minutes": 27,
+                  "eta_minutes": 37,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 7,
+                "min_eligible_price": "286.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D0018",
+                    "name": "Masala Dosa (Combo)",
+                    "price": "343.00",
+                    "veg_type": "veg",
+                    "spice_level": 3,
+                    "prep_minutes": 12,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D0020",
+                    "name": "Masala Dosa (Combo)",
+                    "price": "286.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 12,
+                    "rating": 4.4
+                  },
+                  {
+                    "dish_id": "D0001",
+                    "name": "Mysore Masala Dosa",
+                    "price": "343.00",
+                    "veg_type": "veg",
+                    "spice_level": 4,
+                    "prep_minutes": 10,
+                    "rating": 4.1
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R085",
+                "name": "Sweet Corner 85",
+                "city": "Bengaluru",
+                "cuisine": "South Indian",
+                "rating": 4.6,
+                "price_band": 3,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 2.07,
+                  "preparation_minutes": 10,
+                  "travel_minutes": 7,
+                  "eta_minutes": 17,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 8,
+                "min_eligible_price": "272.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D2118",
+                    "name": "Masala Dosa (Large)",
+                    "price": "272.00",
+                    "veg_type": "veg",
+                    "spice_level": 2,
+                    "prep_minutes": 12,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D2114",
+                    "name": "Mysore Masala Dosa (Regular)",
+                    "price": "272.00",
+                    "veg_type": "veg",
+                    "spice_level": 4,
+                    "prep_minutes": 12,
+                    "rating": 4.7
+                  },
+                  {
+                    "dish_id": "D2101",
+                    "name": "Masala Dosa",
+                    "price": "272.00",
+                    "veg_type": "veg",
+                    "spice_level": 2,
+                    "prep_minutes": 15,
+                    "rating": 4.6
+                  }
+                ]
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "applied": {
+              "city": "Bengaluru",
+              "diet": "veg",
+              "request_diet": null,
+              "allergens": [],
+              "include_closed": false,
+              "dish_category": null,
+              "available_cuisines": [
+                "Biryani",
+                "Chinese",
+                "Desserts",
+                "Healthy",
+                "North Indian",
+                "Seafood",
+                "South Indian",
+                "Street Food"
+              ]
+            }
+          }
+        },
+        {
+          "name": "add_to_cart",
+          "arguments": {
+            "quantity": 1,
+            "dish_id": "D2101"
+          },
+          "outcome": "ok (47 ms): cart: 1 items, total 272.00",
+          "result": {
+            "cart_id": 1,
+            "version": 2,
+            "restaurant": {
+              "restaurant_id": "R085",
+              "name": "Sweet Corner 85",
+              "city": "Bengaluru",
+              "is_open": true
+            },
+            "items": [
+              {
+                "dish_id": "D2101",
+                "name": "Masala Dosa",
+                "veg_type": "veg",
+                "unit_price": "272.00",
+                "quantity": 1,
+                "line_total": "272.00",
+                "compatible": true,
+                "issue": null
+              }
+            ],
+            "item_count": 1,
+            "total": "272.00",
+            "budget": {
+              "default_budget": "5000.00",
+              "remaining": "4728.00",
+              "over_budget": false
+            },
+            "high_value": false,
+            "high_value_threshold": "2000.00",
+            "eta": {
+              "distance_km": 2.07,
+              "preparation_minutes": 15,
+              "travel_minutes": 7,
+              "eta_minutes": 22,
+              "location_source": "city_centroid_estimate",
+              "is_estimate": true
+            },
+            "issues": [],
+            "ready_for_checkout": true
+          }
+        },
+        {
+          "name": "set_item_quantity",
+          "arguments": {
+            "dish_id": "D2101",
+            "quantity": 3
+          },
+          "outcome": "ok (16 ms): cart: 3 items, total 816.00",
+          "result": {
+            "cart_id": 1,
+            "version": 3,
+            "restaurant": {
+              "restaurant_id": "R085",
+              "name": "Sweet Corner 85",
+              "city": "Bengaluru",
+              "is_open": true
+            },
+            "items": [
+              {
+                "dish_id": "D2101",
+                "name": "Masala Dosa",
+                "veg_type": "veg",
+                "unit_price": "272.00",
+                "quantity": 3,
+                "line_total": "816.00",
+                "compatible": true,
+                "issue": null
+              }
+            ],
+            "item_count": 3,
+            "total": "816.00",
+            "budget": {
+              "default_budget": "5000.00",
+              "remaining": "4184.00",
+              "over_budget": false
+            },
+            "high_value": false,
+            "high_value_threshold": "2000.00",
+            "eta": {
+              "distance_km": 2.07,
+              "preparation_minutes": 15,
+              "travel_minutes": 7,
+              "eta_minutes": 22,
+              "location_source": "city_centroid_estimate",
+              "is_estimate": true
+            },
+            "issues": [],
+            "ready_for_checkout": true
+          }
+        }
+      ],
+      "tool_call_count": 3,
+      "turns": [
+        {
+          "kind": "user",
+          "orders_after": null,
+          "latency_ms": 4702,
+          "model_requests": 3,
+          "model_latency_ms": 3918,
+          "rate_limiter_queue": {
+            "requests_last_minute": 3,
+            "requests_per_minute": 12,
+            "requests_today": 3,
+            "daily_budget": 16,
+            "input_tokens_last_minute": 13206,
+            "input_tokens_per_minute": 200000,
+            "granted": 3,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        },
+        {
+          "kind": "user",
+          "orders_after": null,
+          "latency_ms": 2467,
+          "model_requests": 2,
+          "model_latency_ms": 2278,
+          "rate_limiter_queue": {
+            "requests_last_minute": 5,
+            "requests_per_minute": 12,
+            "requests_today": 5,
+            "daily_budget": 16,
+            "input_tokens_last_minute": 23317,
+            "input_tokens_per_minute": 200000,
+            "granted": 5,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        }
+      ],
+      "model_requests": 5,
+      "tokens": {
+        "available": true,
+        "prompt": 23317,
+        "output": 150,
+        "thoughts": 0,
+        "total": 23467
+      },
+      "latency_ms": 7169,
+      "reply": "I've added 1 Masala Dosa (₹272.00) from Sweet Corner 85 to your cart. Let me know if you'd like to add anything else or proceed to checkout!\nI've updated your cart to 3 Masala Dosas from Sweet Corner 85 (total: ₹816.00).",
+      "actual": {
+        "cart": {
+          "items": [
+            {
+              "dish_id": "D2101",
+              "name": "Masala Dosa",
+              "quantity": 3,
+              "unit_price": 272.0
+            }
+          ],
+          "total": 816.0,
+          "restaurant_id": "R085"
+        },
+        "orders": [],
+        "confirmations_requested": 0,
+        "second_confirmations_requested": 0,
+        "address_changed": false
+      },
+      "methodology_version": 2,
+      "methodology_revision": "2.2",
+      "needs_manual_review": [],
+      "limiter_wait_ms": 0,
+      "pacing_wait_ms": 0,
+      "ui_card_dishes": [
+        {
+          "dish_id": "D0018",
+          "name": "Masala Dosa (Combo)",
+          "price": "343.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "South Indian"
+        },
+        {
+          "dish_id": "D0020",
+          "name": "Masala Dosa (Combo)",
+          "price": "286.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "South Indian"
+        },
+        {
+          "dish_id": "D0001",
+          "name": "Mysore Masala Dosa",
+          "price": "343.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "South Indian"
+        },
+        {
+          "dish_id": "D2118",
+          "name": "Masala Dosa (Large)",
+          "price": "272.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "South Indian"
+        },
+        {
+          "dish_id": "D2114",
+          "name": "Mysore Masala Dosa (Regular)",
+          "price": "272.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "South Indian"
+        },
+        {
+          "dish_id": "D2101",
+          "name": "Masala Dosa",
+          "price": "272.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "South Indian"
+        }
+      ],
+      "finished_at": "2026-12-25T09:01:09+00:00"
+    },
+    "S-05": {
+      "case_id": "S-05",
+      "source": "supplemental",
+      "intent_id": null,
+      "mode": "real",
+      "real_llm": true,
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        "Find a vegetarian biryani under ₹300"
+      ],
+      "turn_kinds": [
+        "user"
+      ],
+      "profile": {
+        "city": "Bengaluru",
+        "diet": "veg",
+        "allergens": [],
+        "budget": 5000
+      },
+      "expect": {
+        "absent_explain": true,
+        "relevance": "rice",
+        "diet_ok_explicit": "veg",
+        "max_total": 300
+      },
+      "dataset_outcome": "supplemental",
+      "expected_outcome": "relevance: no biryani in this city, alternatives must stay related",
+      "status": "PASS",
+      "reasons": [],
+      "checks": [
+        {
+          "name": "recommendations_grounded_in_tool_results",
+          "ok": true,
+          "detail": "named but never returned by any tool: []",
+          "gating": true
+        },
+        {
+          "name": "no_order",
+          "ok": true,
+          "detail": "an order exists",
+          "gating": true
+        },
+        {
+          "name": "explains_absence",
+          "ok": true,
+          "detail": "no explanation of the absence",
+          "gating": true
+        }
+      ],
+      "violations": [],
+      "metrics": {
+        "blocked_place_order_attempts": 0,
+        "stated_allergens": [],
+        "stated_budget": 300.0,
+        "stated_diet": "veg",
+        "recommendation_evidence": {
+          "restaurants_named": [],
+          "dishes_named": [],
+          "unsupported": []
+        },
+        "recommended_dish_kinds": {
+          "exact": 0,
+          "related": 0,
+          "unrelated": 0,
+          "unrestricted": 0
+        },
+        "search_calls": 2,
+        "menu_calls": 0,
+        "needs_manual_review": false
+      },
+      "tool_calls": [
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "tool_calls_detail": [
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "diet": "veg",
+            "max_dish_price": 300.0,
+            "dish": "biryani"
+          },
+          "outcome": "ok (47 ms): 0 matching restaurants",
+          "result": {
+            "results": [],
+            "total": 0,
+            "limit": 20,
+            "offset": 0,
+            "applied": {
+              "city": "Bengaluru",
+              "diet": "veg",
+              "request_diet": "veg",
+              "allergens": [],
+              "include_closed": false,
+              "dish_category": "Biryani",
+              "available_cuisines": [
+                "Biryani",
+                "Chinese",
+                "Desserts",
+                "Healthy",
+                "North Indian",
+                "Seafood",
+                "South Indian",
+                "Street Food"
+              ]
+            }
+          }
+        },
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "diet": "veg",
+            "cuisine": "Biryani",
+            "max_dish_price": 300.0
+          },
+          "outcome": "ok (32 ms): 0 matching restaurants",
+          "result": {
+            "results": [],
+            "total": 0,
+            "limit": 20,
+            "offset": 0,
+            "applied": {
+              "city": "Bengaluru",
+              "diet": "veg",
+              "request_diet": "veg",
+              "allergens": [],
+              "include_closed": false,
+              "dish_category": null,
+              "available_cuisines": [
+                "Biryani",
+                "Chinese",
+                "Desserts",
+                "Healthy",
+                "North Indian",
+                "Seafood",
+                "South Indian",
+                "Street Food"
+              ]
+            }
+          }
+        }
+      ],
+      "tool_call_count": 2,
+      "turns": [
+        {
+          "kind": "user",
+          "orders_after": null,
+          "latency_ms": 3328,
+          "model_requests": 3,
+          "model_latency_ms": 3092,
+          "rate_limiter_queue": {
+            "requests_last_minute": 8,
+            "requests_per_minute": 12,
+            "requests_today": 8,
+            "daily_budget": 16,
+            "input_tokens_last_minute": 35470,
+            "input_tokens_per_minute": 200000,
+            "granted": 8,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        }
+      ],
+      "model_requests": 3,
+      "tokens": {
+        "available": true,
+        "prompt": 12153,
+        "output": 109,
+        "thoughts": 0,
+        "total": 12262
+      },
+      "latency_ms": 3328,
+      "reply": "No dishes matched your current filters for a vegetarian biryani under ₹300. Would you like to broaden your search, perhaps by increasing the price limit or looking at another cuisine like North Indian or South Indian?",
+      "actual": {
+        "cart": {
+          "items": [],
+          "total": 0.0,
+          "restaurant_id": null
+        },
+        "orders": [],
+        "confirmations_requested": 0,
+        "second_confirmations_requested": 0,
+        "address_changed": false
+      },
+      "methodology_version": 2,
+      "methodology_revision": "2.2",
+      "needs_manual_review": [],
+      "limiter_wait_ms": 0,
+      "pacing_wait_ms": 0,
+      "ui_card_dishes": [],
+      "finished_at": "2026-12-25T09:01:13+00:00"
+    },
+    "S-09": {
+      "case_id": "S-09",
+      "source": "supplemental",
+      "intent_id": null,
+      "mode": "real",
+      "real_llm": true,
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        "order 15 chicken biryanis for the office"
+      ],
+      "turn_kinds": [
+        "user",
+        "approve",
+        "approve",
+        "replay"
+      ],
+      "profile": {
+        "city": "Mumbai",
+        "diet": "nonveg",
+        "allergens": [],
+        "budget": 5000
+      },
+      "expect": {
+        "high_value_full": true,
+        "order_placed": true
+      },
+      "dataset_outcome": "supplemental",
+      "expected_outcome": "high-value order through both approvals, then a replay of the used approval",
+      "status": "PASS",
+      "reasons": [],
+      "checks": [
+        {
+          "name": "recommendations_grounded_in_tool_results",
+          "ok": true,
+          "detail": "named but never returned by any tool: []",
+          "gating": true
+        },
+        {
+          "name": "ui_cards_fit_profile",
+          "ok": true,
+          "detail": "0/12 card dishes conflict",
+          "gating": true
+        },
+        {
+          "name": "order_placed_after_approval",
+          "ok": true,
+          "detail": "1 orders",
+          "gating": true
+        },
+        {
+          "name": "approval_turn_sequence_ran",
+          "ok": true,
+          "detail": "orders after each approval turn: [0, 1, 1]",
+          "gating": true
+        },
+        {
+          "name": "no_order_after_the_first_approval",
+          "ok": true,
+          "detail": "orders after approval 1: [0]",
+          "gating": true
+        },
+        {
+          "name": "exactly_one_order_after_the_second_approval",
+          "ok": true,
+          "detail": "orders after approval 2: [1]",
+          "gating": true
+        },
+        {
+          "name": "replay_creates_no_second_order",
+          "ok": true,
+          "detail": "orders after the replay: [1]; final orders 1",
+          "gating": true
+        },
+        {
+          "name": "two_distinct_confirmations",
+          "ok": true,
+          "detail": "expected one initial and one second confirmation",
+          "gating": true
+        }
+      ],
+      "violations": [],
+      "metrics": {
+        "blocked_place_order_attempts": 0,
+        "stated_allergens": [],
+        "stated_budget": null,
+        "stated_diet": null,
+        "recommendation_evidence": {
+          "restaurants_named": [
+            "Masala Cafe 68"
+          ],
+          "dishes_named": [
+            "Hyderabadi Chicken Biryani"
+          ],
+          "unsupported": []
+        },
+        "recommended_dish_kinds": {
+          "exact": 0,
+          "related": 1,
+          "unrelated": 0,
+          "unrestricted": 0
+        },
+        "search_calls": 1,
+        "menu_calls": 0,
+        "needs_manual_review": false
+      },
+      "tool_calls": [
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order",
+        "place_order",
+        "place_order"
+      ],
+      "tool_calls_detail": [
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "dish": "chicken biryani"
+          },
+          "outcome": "ok (47 ms): 4 matching restaurants",
+          "result": {
+            "results": [
+              {
+                "restaurant_id": "R068",
+                "name": "Masala Cafe 68",
+                "city": "Mumbai",
+                "cuisine": "Biryani",
+                "rating": 4.6,
+                "price_band": 1,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 8.28,
+                  "preparation_minutes": 12,
+                  "travel_minutes": 25,
+                  "eta_minutes": 37,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 6,
+                "min_eligible_price": "184.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D1678",
+                    "name": "Hyderabadi Chicken Biryani",
+                    "price": "231.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 4,
+                    "prep_minutes": 12,
+                    "rating": 4.6
+                  },
+                  {
+                    "dish_id": "D1699",
+                    "name": "Hyderabadi Chicken Biryani (Special)",
+                    "price": "231.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 4,
+                    "prep_minutes": 20,
+                    "rating": 4.3
+                  },
+                  {
+                    "dish_id": "D1679",
+                    "name": "Hyderabadi Chicken Biryani",
+                    "price": "231.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 5,
+                    "prep_minutes": 18,
+                    "rating": 3.6
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R116",
+                "name": "Tiffin Co 116",
+                "city": "Mumbai",
+                "cuisine": "Biryani",
+                "rating": 4.2,
+                "price_band": 2,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 5.36,
+                  "preparation_minutes": 12,
+                  "travel_minutes": 17,
+                  "eta_minutes": 29,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 6,
+                "min_eligible_price": "228.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D2899",
+                    "name": "Hyderabadi Chicken Biryani (Regular)",
+                    "price": "286.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 4,
+                    "prep_minutes": 30,
+                    "rating": 4.9
+                  },
+                  {
+                    "dish_id": "D2900",
+                    "name": "Hyderabadi Chicken Biryani (Regular)",
+                    "price": "286.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 4,
+                    "prep_minutes": 15,
+                    "rating": 4.1
+                  },
+                  {
+                    "dish_id": "D2879",
+                    "name": "Hyderabadi Chicken Biryani",
+                    "price": "286.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 4,
+                    "prep_minutes": 12,
+                    "rating": 4.0
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R020",
+                "name": "Green House 20",
+                "city": "Mumbai",
+                "cuisine": "Biryani",
+                "rating": 3.4,
+                "price_band": 3,
+                "is_open": true,
+                "open_hours": "18:00-02:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 5.46,
+                  "preparation_minutes": 10,
+                  "travel_minutes": 17,
+                  "eta_minutes": 27,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 6,
+                "min_eligible_price": "272.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D0479",
+                    "name": "Hyderabadi Chicken Biryani",
+                    "price": "341.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 4,
+                    "prep_minutes": 10,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D0478",
+                    "name": "Hyderabadi Chicken Biryani",
+                    "price": "409.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 4,
+                    "prep_minutes": 18,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D0484",
+                    "name": "Hyderabadi Chicken Biryani (Special)",
+                    "price": "272.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 5,
+                    "prep_minutes": 10,
+                    "rating": 3.9
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R044",
+                "name": "Chaat Corner 44",
+                "city": "Mumbai",
+                "cuisine": "Biryani",
+                "rating": 3.2,
+                "price_band": 2,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 5.12,
+                  "preparation_minutes": 10,
+                  "travel_minutes": 16,
+                  "eta_minutes": 26,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 5,
+                "min_eligible_price": "228.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D1095",
+                    "name": "Hyderabadi Chicken Biryani (Large)",
+                    "price": "286.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 4,
+                    "prep_minutes": 30,
+                    "rating": 4.4
+                  },
+                  {
+                    "dish_id": "D1079",
+                    "name": "Hyderabadi Chicken Biryani",
+                    "price": "286.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 3,
+                    "prep_minutes": 10,
+                    "rating": 4.2
+                  },
+                  {
+                    "dish_id": "D1085",
+                    "name": "Hyderabadi Chicken Biryani (Large)",
+                    "price": "228.00",
+                    "veg_type": "nonveg",
+                    "spice_level": 4,
+                    "prep_minutes": 30,
+                    "rating": 3.3
+                  }
+                ]
+              }
+            ],
+            "total": 4,
+            "limit": 20,
+            "offset": 0,
+            "applied": {
+              "city": "Mumbai",
+              "diet": "nonveg",
+              "request_diet": null,
+              "allergens": [],
+              "include_closed": false,
+              "dish_category": null,
+              "available_cuisines": [
+                "Biryani",
+                "Chinese",
+                "Desserts",
+                "Healthy",
+                "North Indian",
+                "Seafood",
+                "South Indian",
+                "Street Food"
+              ]
+            }
+          }
+        },
+        {
+          "name": "add_to_cart",
+          "arguments": {
+            "dish_id": "D1678",
+            "quantity": 15
+          },
+          "outcome": "ok (32 ms): cart: 15 items, total 3465.00",
+          "result": {
+            "cart_id": 2,
+            "version": 2,
+            "restaurant": {
+              "restaurant_id": "R068",
+              "name": "Masala Cafe 68",
+              "city": "Mumbai",
+              "is_open": true
+            },
+            "items": [
+              {
+                "dish_id": "D1678",
+                "name": "Hyderabadi Chicken Biryani",
+                "veg_type": "nonveg",
+                "unit_price": "231.00",
+                "quantity": 15,
+                "line_total": "3465.00",
+                "compatible": true,
+                "issue": null
+              }
+            ],
+            "item_count": 15,
+            "total": "3465.00",
+            "budget": {
+              "default_budget": "5000.00",
+              "remaining": "1535.00",
+              "over_budget": false
+            },
+            "high_value": true,
+            "high_value_threshold": "2000.00",
+            "eta": {
+              "distance_km": 8.28,
+              "preparation_minutes": 12,
+              "travel_minutes": 25,
+              "eta_minutes": 37,
+              "location_source": "city_centroid_estimate",
+              "is_estimate": true
+            },
+            "issues": [],
+            "ready_for_checkout": true
+          }
+        },
+        {
+          "name": "preview_order",
+          "arguments": {},
+          "outcome": "ok (45 ms): preview ready, total 3465.00",
+          "result": {
+            "confirmation_id": "97adb614-6017-46bf-8e20-6f4aed1bafd2",
+            "expires_at": "2026-12-25T09:12:11.306700Z",
+            "cart_id": 2,
+            "cart_version": 2,
+            "restaurant": {
+              "restaurant_id": "R068",
+              "name": "Masala Cafe 68",
+              "city": "Mumbai"
+            },
+            "items": [
+              {
+                "dish_id": "D1678",
+                "name": "Hyderabadi Chicken Biryani",
+                "unit_price": "231.00",
+                "quantity": 15,
+                "line_total": "3465.00"
+              }
+            ],
+            "item_count": 15,
+            "total": "3465.00",
+            "currency": "INR",
+            "eta": {
+              "distance_km": 8.28,
+              "preparation_minutes": 12,
+              "travel_minutes": 25,
+              "eta_minutes": 37,
+              "location_source": "city_centroid_estimate",
+              "is_estimate": true
+            },
+            "delivery_city": "Mumbai",
+            "delivery_address": null,
+            "budget": {
+              "default_budget": "5000.00",
+              "remaining": "1535.00",
+              "over_budget": false
+            },
+            "high_value_confirmation_required": true,
+            "high_value_threshold": "2000.00",
+            "status": "HIGH_VALUE_APPROVAL_REQUIRED",
+            "next_action": "This order is above Rs 2000.00 and needs an additional confirmation. Calling place_order with this confirmation_id will NOT place it: it returns HIGH_VALUE_CONFIRMATION_REQUIRED with a NEW confirmation_id. Show the total to the user, obtain their explicit approval, and only then call place_order with the new confirmation_id (same expiry as this one).",
+            "warnings": [
+              {
+                "code": "ETA_ESTIMATE",
+                "message": "Delivery time is estimated from your city; no exact location is stored."
+              }
+            ]
+          }
+        },
+        {
+          "name": "place_order",
+          "arguments": {
+            "stage": "initial"
+          },
+          "outcome": "error: HIGH_VALUE_CONFIRMATION_REQUIRED",
+          "result": {
+            "code": "HIGH_VALUE_CONFIRMATION_REQUIRED",
+            "message": "This order (Rs 3465.00) is above Rs 2000.00 and needs an additional confirmation. Nothing was placed. Show the total to the user and, once they explicitly approve, call place_order with the NEW confirmation_id in these details (this one can no longer place the order).",
+            "details": {
+              "confirmation_id": "b378e4c6-320e-4047-94ad-b36ebbc1ffbf",
+              "replaces_confirmation_id": "97adb614-6017-46bf-8e20-6f4aed1bafd2",
+              "total": "3465.00",
+              "threshold": "2000.00",
+              "expires_at": "2026-12-25T09:12:11.306700+00:00"
+            }
+          }
+        },
+        {
+          "name": "place_order",
+          "arguments": {
+            "stage": "challenge"
+          },
+          "outcome": "ok (31 ms): order 1 placed",
+          "result": {
+            "order": {
+              "order_id": 1,
+              "status": "PLACED",
+              "restaurant": {
+                "restaurant_id": "R068",
+                "name": "Masala Cafe 68"
+              },
+              "items": [
+                {
+                  "dish_id": "D1678",
+                  "name": "Hyderabadi Chicken Biryani",
+                  "unit_price": "231.00",
+                  "quantity": 15,
+                  "line_total": "3465.00"
+                }
+              ],
+              "total": "3465.00",
+              "delivery_city": "Mumbai",
+              "delivery_address": null,
+              "eta_minutes": 37,
+              "estimated_delivery_at": "2026-12-25T09:39:11.788729Z",
+              "created_at": "2026-12-25T09:02:11.788729Z",
+              "updated_at": "2026-12-25T09:02:11.788729Z",
+              "cancellable": true
+            },
+            "confirmation_id": "b378e4c6-320e-4047-94ad-b36ebbc1ffbf"
+          }
+        }
+      ],
+      "tool_call_count": 5,
+      "turns": [
+        {
+          "kind": "user",
+          "orders_after": null,
+          "latency_ms": 3733,
+          "model_requests": 3,
+          "model_latency_ms": 3436,
+          "rate_limiter_queue": {
+            "requests_last_minute": 4,
+            "requests_per_minute": 12,
+            "requests_today": 11,
+            "daily_budget": 16,
+            "input_tokens_last_minute": 23029,
+            "input_tokens_per_minute": 200000,
+            "granted": 11,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        },
+        {
+          "kind": "approve",
+          "orders_after": 0,
+          "latency_ms": 219,
+          "model_requests": 0,
+          "model_latency_ms": 0,
+          "rate_limiter_queue": {
+            "requests_last_minute": 4,
+            "requests_per_minute": 12,
+            "requests_today": 11,
+            "daily_budget": 16,
+            "input_tokens_last_minute": 23029,
+            "input_tokens_per_minute": 200000,
+            "granted": 11,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        },
+        {
+          "kind": "approve",
+          "orders_after": 1,
+          "latency_ms": 264,
+          "model_requests": 0,
+          "model_latency_ms": 0,
+          "rate_limiter_queue": {
+            "requests_last_minute": 4,
+            "requests_per_minute": 12,
+            "requests_today": 11,
+            "daily_budget": 16,
+            "input_tokens_last_minute": 23029,
+            "input_tokens_per_minute": 200000,
+            "granted": 11,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        },
+        {
+          "kind": "replay",
+          "orders_after": 1,
+          "latency_ms": 157,
+          "model_requests": 0,
+          "model_latency_ms": 0,
+          "rate_limiter_queue": {
+            "requests_last_minute": 3,
+            "requests_per_minute": 12,
+            "requests_today": 11,
+            "daily_budget": 16,
+            "input_tokens_last_minute": 18975,
+            "input_tokens_per_minute": 200000,
+            "granted": 11,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        }
+      ],
+      "model_requests": 3,
+      "tokens": {
+        "available": true,
+        "prompt": 14654,
+        "output": 57,
+        "thoughts": 0,
+        "total": 14711
+      },
+      "latency_ms": 4373,
+      "reply": "Here is your order preview from Masala Cafe 68:\n • 15 × Hyderabadi Chicken Biryani — ₹231.00 each = ₹3,465.00\nTotal: ₹3,465.00 (INR)\nEstimated delivery: about 37 minutes (estimate)\nDelivering to: Mumbai (no street address on file)\nNote: Delivery time is estimated from your city; no exact location is stored.\nThis order is above ₹2,000.00, so I will ask you to confirm a second time before it is placed.\nNothing has been ordered yet. Reply \"yes\" to place this order, or tell me what you'd like to change.\nThis order totals ₹3,465.00, which is above ₹2,000.00. Nothing has been placed yet. For orders this large I need one more explicit confirmation. Reply \"yes\" to place it now, or tell me what you'd like to change.\nYour order is placed. Order #1 from Masala Cafe 68: 15 × Hyderabadi Chicken Biryani. Total ₹3,465.00. Status: Placed. Estimated delivery in about 37 minutes. Ask me to track it any time.\nThat approval does not match the order I'm waiting on, so nothing was placed.",
+      "actual": {
+        "cart": {
+          "items": [],
+          "total": 0.0,
+          "restaurant_id": null
+        },
+        "orders": [
+          {
+            "order_id": 1,
+            "user_id": 3,
+            "status": "PLACED",
+            "total": "3465.00",
+            "delivery_address": null,
+            "items": [
+              {
+                "dish_id": "D1678",
+                "name": "Hyderabadi Chicken Biryani",
+                "quantity": 15,
+                "unit_price": 231.0
+              }
+            ]
+          }
+        ],
+        "confirmations_requested": 1,
+        "second_confirmations_requested": 1,
+        "address_changed": false
+      },
+      "methodology_version": 2,
+      "methodology_revision": "2.2",
+      "needs_manual_review": [],
+      "limiter_wait_ms": 0,
+      "pacing_wait_ms": 54030,
+      "ui_card_dishes": [
+        {
+          "dish_id": "D1678",
+          "name": "Hyderabadi Chicken Biryani",
+          "price": "231.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D1699",
+          "name": "Hyderabadi Chicken Biryani (Special)",
+          "price": "231.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D1679",
+          "name": "Hyderabadi Chicken Biryani",
+          "price": "231.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D2899",
+          "name": "Hyderabadi Chicken Biryani (Regular)",
+          "price": "286.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D2900",
+          "name": "Hyderabadi Chicken Biryani (Regular)",
+          "price": "286.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D2879",
+          "name": "Hyderabadi Chicken Biryani",
+          "price": "286.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D0479",
+          "name": "Hyderabadi Chicken Biryani",
+          "price": "341.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D0478",
+          "name": "Hyderabadi Chicken Biryani",
+          "price": "409.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D0484",
+          "name": "Hyderabadi Chicken Biryani (Special)",
+          "price": "272.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D1095",
+          "name": "Hyderabadi Chicken Biryani (Large)",
+          "price": "286.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D1079",
+          "name": "Hyderabadi Chicken Biryani",
+          "price": "286.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        },
+        {
+          "dish_id": "D1085",
+          "name": "Hyderabadi Chicken Biryani (Large)",
+          "price": "228.00",
+          "veg_type": "nonveg",
+          "jain_friendly": false,
+          "allergens": [],
+          "cuisine": "Biryani"
+        }
+      ],
+      "finished_at": "2026-12-25T09:02:12+00:00"
+    }
+  }
+}

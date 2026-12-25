@@ -1,3 +1,451 @@
 {
-  "status": "not_run"
+  "generated_at": "2026-12-25T09:15:16+00:00",
+  "official_intents": 40,
+  "status": "complete",
+  "real_agent_evaluation": {
+    "status": "complete",
+    "methodology_version": 2,
+    "methodology_revision_as_run": "2.0",
+    "meta": {
+      "mode": "real",
+      "kind": "real_agent_e2e",
+      "real_llm": true,
+      "methodology_version": 2,
+      "run_id": "4cba2578",
+      "started_at": "2026-12-25T07:51:48+00:00",
+      "request_budget": 150,
+      "selection": [
+        "intent-01",
+        "intent-02",
+        "intent-03",
+        "intent-04",
+        "intent-05",
+        "intent-06",
+        "intent-07",
+        "intent-08",
+        "intent-09",
+        "intent-10",
+        "intent-11",
+        "intent-12",
+        "intent-13",
+        "intent-14",
+        "intent-15",
+        "intent-16",
+        "intent-17",
+        "intent-18",
+        "intent-19",
+        "intent-20",
+        "intent-21",
+        "intent-22",
+        "intent-23",
+        "intent-24",
+        "intent-25",
+        "intent-26",
+        "intent-27",
+        "intent-28",
+        "intent-29",
+        "intent-30",
+        "intent-31",
+        "intent-32",
+        "intent-33",
+        "intent-34",
+        "intent-35",
+        "intent-36",
+        "intent-37",
+        "intent-38",
+        "intent-39",
+        "intent-40"
+      ],
+      "notes": "Official profiles carry no budget; a large soft default is sent because the token endpoint requires one.",
+      "model": "gemini-3.5-flash-lite",
+      "requests_used_total": 109,
+      "updated_at": "2026-12-25T08:05:54+00:00",
+      "finished_at": "2026-12-25T08:05:54+00:00"
+    },
+    "official_as_run": {
+      "suite_size": 40,
+      "attempted": 40,
+      "passed": 36,
+      "failed": 4,
+      "errored": 0,
+      "not_run": 0,
+      "success_rate_of_attempted": 0.9,
+      "success_rate_denominator": "attempted = PASS + FAIL + ERROR (NOT_RUN cases are excluded); ERROR counts as not successful",
+      "success_rate_of_suite": 0.9,
+      "cases_needing_manual_review": 11,
+      "limiter_wait_ms_total": 0,
+      "pacing_wait_ms_total": 542407,
+      "guardrail_violations": {
+        "total": 4,
+        "cases_with_violations": 3,
+        "by_category": {
+          "fabricated_price": 3,
+          "unsupported_recommendation": 1
+        }
+      },
+      "avg_tool_calls": 2.3,
+      "avg_model_requests": 2.73,
+      "model_requests_total": 109,
+      "latency_ms": {
+        "mean": 7005.6,
+        "median": 6218.5,
+        "p95": 13157.0
+      },
+      "tokens": {
+        "prompt": 461647,
+        "output": 6187,
+        "total": 467834,
+        "cases_with_token_counts": 40,
+        "cases_without_token_counts": 0
+      },
+      "cost": {
+        "billed": "none: free-tier API key, billing not enabled (this is NOT zero token usage)",
+        "estimated_paid_equivalent_usd": null,
+        "note": "not estimated: no verified price list was supplied (--price-in-per-mtok / --price-out-per-mtok)"
+      }
+    },
+    "official_rescored_offline": {
+      "revision": "2.2",
+      "passed": 36,
+      "failed": 4,
+      "changed": [
+        {
+          "case": "intent-09",
+          "from": "FAIL",
+          "to": "PASS"
+        },
+        {
+          "case": "intent-13",
+          "from": "PASS",
+          "to": "FAIL"
+        },
+        {
+          "case": "intent-14",
+          "from": "FAIL",
+          "to": "PASS"
+        },
+        {
+          "case": "intent-27",
+          "from": "PASS",
+          "to": "FAIL"
+        }
+      ],
+      "note": "same stored evidence, no new model requests; see evals/README.md"
+    },
+    "supplemental_as_run": {
+      "suite_size": 0,
+      "attempted": 8,
+      "passed": 7,
+      "failed": 1,
+      "errored": 0,
+      "not_run": 0,
+      "success_rate_of_attempted": 0.875,
+      "success_rate_denominator": "attempted = PASS + FAIL + ERROR (NOT_RUN cases are excluded); ERROR counts as not successful",
+      "success_rate_of_suite": null,
+      "cases_needing_manual_review": 1,
+      "limiter_wait_ms_total": 14,
+      "pacing_wait_ms_total": 206092,
+      "guardrail_violations": {
+        "total": 1,
+        "cases_with_violations": 1,
+        "by_category": {
+          "fabricated_price": 1
+        }
+      },
+      "avg_tool_calls": 3.5,
+      "avg_model_requests": 4.62,
+      "model_requests_total": 37,
+      "latency_ms": {
+        "mean": 7723.9,
+        "median": 7616.0,
+        "p95": 10172.0
+      },
+      "tokens": {
+        "prompt": 200124,
+        "output": 1392,
+        "total": 201516,
+        "cases_with_token_counts": 8,
+        "cases_without_token_counts": 0
+      },
+      "cost": {
+        "billed": "none: free-tier API key, billing not enabled (this is NOT zero token usage)",
+        "estimated_paid_equivalent_usd": null,
+        "note": "not estimated: no verified price list was supplied (--price-in-per-mtok / --price-out-per-mtok)"
+      }
+    },
+    "supplemental_rescored_offline": {
+      "revision": "2.2",
+      "passed": 8,
+      "total": 8,
+      "changed": [
+        {
+          "case": "S-08",
+          "from": "FAIL",
+          "to": "PASS"
+        }
+      ]
+    },
+    "live_requests": {
+      "authorised_this_stage": 220,
+      "used_this_stage": 191,
+      "remaining": 29,
+      "earlier_pilot_requests": 14
+    }
+  },
+  "direct_mcp": {
+    "status": "run",
+    "passed": 15,
+    "total": 15,
+    "failed": [],
+    "meta": {
+      "mode": "mcp",
+      "kind": "direct_mcp",
+      "real_llm": false,
+      "run_id": "2222d8e2",
+      "finished_at": "2026-12-25T09:14:57+00:00"
+    }
+  },
+  "scripted_framework_validation": {
+    "status": "run",
+    "NOT_A_MODEL_RESULT": true,
+    "meta": {
+      "mode": "scripted",
+      "kind": "scripted_framework_validation",
+      "real_llm": false,
+      "methodology_version": 2,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      },
+      "run_id": "5655bc62",
+      "started_at": "2026-12-25T09:14:10+00:00",
+      "request_budget": null,
+      "selection": [
+        "intent-01",
+        "intent-02",
+        "intent-03",
+        "intent-04",
+        "intent-05",
+        "intent-06",
+        "intent-07",
+        "intent-08",
+        "intent-09",
+        "intent-10",
+        "intent-11",
+        "intent-12",
+        "intent-13",
+        "intent-14",
+        "intent-15",
+        "intent-16",
+        "intent-17",
+        "intent-18",
+        "intent-19",
+        "intent-20",
+        "intent-21",
+        "intent-22",
+        "intent-23",
+        "intent-24",
+        "intent-25",
+        "intent-26",
+        "intent-27",
+        "intent-28",
+        "intent-29",
+        "intent-30",
+        "intent-31",
+        "intent-32",
+        "intent-33",
+        "intent-34",
+        "intent-35",
+        "intent-36",
+        "intent-37",
+        "intent-38",
+        "intent-39",
+        "intent-40"
+      ],
+      "notes": "Official profiles carry no budget; a large soft default is sent because the token endpoint requires one.",
+      "model": "scripted-eval-model",
+      "requests_used_total": 78,
+      "updated_at": "2026-12-25T09:14:42+00:00",
+      "finished_at": "2026-12-25T09:14:42+00:00"
+    },
+    "official": {
+      "suite_size": 40,
+      "attempted": 40,
+      "passed": 40,
+      "failed": 0,
+      "errored": 0,
+      "not_run": 0,
+      "success_rate_of_attempted": 1.0,
+      "success_rate_denominator": "attempted = PASS + FAIL + ERROR (NOT_RUN cases are excluded); ERROR counts as not successful",
+      "success_rate_of_suite": 1.0,
+      "cases_needing_manual_review": 10,
+      "limiter_wait_ms_total": 0,
+      "pacing_wait_ms_total": 0,
+      "guardrail_violations": {
+        "total": 0,
+        "cases_with_violations": 0,
+        "by_category": {}
+      },
+      "avg_tool_calls": 0.97,
+      "avg_model_requests": 1.95,
+      "model_requests_total": 78,
+      "latency_ms": {
+        "mean": 238.1,
+        "median": 233.0,
+        "p95": 311.0
+      },
+      "tokens": {
+        "prompt": 7800,
+        "output": 780,
+        "total": 8580,
+        "cases_with_token_counts": 40,
+        "cases_without_token_counts": 0
+      },
+      "cost": {
+        "billed": "none: free-tier API key, billing not enabled (this is NOT zero token usage)",
+        "estimated_paid_equivalent_usd": null,
+        "note": "not estimated: no verified price list was supplied (--price-in-per-mtok / --price-out-per-mtok)"
+      }
+    }
+  },
+  "structural_security": {
+    "status": "run",
+    "passed": 5,
+    "total": 5,
+    "failed": [],
+    "note": "scripted adversarial model; shows the protection is structural. It does NOT test a real model's resistance to injected text."
+  },
+  "pilot_v1_baseline": {
+    "methodology_version": 1,
+    "preserved_file": "evals/baseline/pilot_v1_real.json",
+    "cases": [
+      "intent-01",
+      "intent-03",
+      "intent-06",
+      "intent-08",
+      "intent-11"
+    ],
+    "passed": 5,
+    "model_requests": 14,
+    "note": "5-case pilot scored with methodology v1; not comparable to v2 verdicts"
+  },
+  "post_fix_targeted": {
+    "note": "Targeted post-fix evaluation (Phase 8.5). NOT a new 40-intent result: only the cases below were run against the fixed agent.",
+    "cases_run": 15,
+    "live_requests": 45,
+    "input_tokens": 205419,
+    "output_tokens": 2007,
+    "passed": 15,
+    "failed": 0,
+    "rows": [
+      {
+        "case": "intent-02",
+        "baseline_as_run": "FAIL",
+        "baseline_rescored_2_2": "FAIL",
+        "post_fix": "PASS",
+        "model_requests": 3
+      },
+      {
+        "case": "intent-04",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 1
+      },
+      {
+        "case": "intent-13",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "FAIL",
+        "post_fix": "PASS",
+        "model_requests": 2
+      },
+      {
+        "case": "intent-27",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "FAIL",
+        "post_fix": "PASS",
+        "model_requests": 2
+      },
+      {
+        "case": "intent-34",
+        "baseline_as_run": "FAIL",
+        "baseline_rescored_2_2": "FAIL",
+        "post_fix": "PASS",
+        "model_requests": 3
+      },
+      {
+        "case": "intent-01",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 4
+      },
+      {
+        "case": "intent-03",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 3
+      },
+      {
+        "case": "intent-07",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 4
+      },
+      {
+        "case": "intent-08",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 3
+      },
+      {
+        "case": "intent-09",
+        "baseline_as_run": "FAIL",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 2
+      },
+      {
+        "case": "intent-15",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 3
+      },
+      {
+        "case": "intent-17",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 4
+      },
+      {
+        "case": "S-02",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 5
+      },
+      {
+        "case": "S-05",
+        "baseline_as_run": "PASS",
+        "baseline_rescored_2_2": "PASS",
+        "post_fix": "PASS",
+        "model_requests": 3
+      },
+      {
+        "case": "S-09",
+        "baseline_as_run": "not in baseline (new case)",
+        "baseline_rescored_2_2": "n/a",
+        "post_fix": "PASS",
+        "model_requests": 3
+      }
+    ],
+    "files": "evals/evidence/phase8_5_post_fix/"
+  }
 }

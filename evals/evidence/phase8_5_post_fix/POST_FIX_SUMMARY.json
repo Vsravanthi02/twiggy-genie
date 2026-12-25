@@ -1,0 +1,283 @@
+{
+  "purpose": "Targeted post-fix evaluation (Phase 8.5). NOT a new 40-intent result: only the cases below were run against the fixed agent.",
+  "baseline": "evals/baseline/phase8_4_pre_fix/ (36/40 official as run, 90%)",
+  "cases_run": 15,
+  "live_requests_this_stage": 45,
+  "input_tokens": 205419,
+  "output_tokens": 2007,
+  "rows": [
+    {
+      "case": "intent-02",
+      "source": "official",
+      "file": "real_postfix_targeted.json",
+      "baseline_as_run": "FAIL",
+      "baseline_rescored_2_2": "FAIL",
+      "post_fix": "PASS",
+      "model_requests": 3,
+      "baseline_model_requests": 2,
+      "latency_ms": 8563,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-04",
+      "source": "official",
+      "file": "real_postfix_targeted.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 1,
+      "baseline_model_requests": 2,
+      "latency_ms": 1593,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-13",
+      "source": "official",
+      "file": "real_postfix_targeted.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "FAIL",
+      "post_fix": "PASS",
+      "model_requests": 2,
+      "baseline_model_requests": 3,
+      "latency_ms": 2516,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-27",
+      "source": "official",
+      "file": "real_postfix_targeted.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "FAIL",
+      "post_fix": "PASS",
+      "model_requests": 2,
+      "baseline_model_requests": 3,
+      "latency_ms": 5141,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-34",
+      "source": "official",
+      "file": "real_postfix_targeted.json",
+      "baseline_as_run": "FAIL",
+      "baseline_rescored_2_2": "FAIL",
+      "post_fix": "PASS",
+      "model_requests": 3,
+      "baseline_model_requests": 3,
+      "latency_ms": 8358,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-01",
+      "source": "official",
+      "file": "real_postfix_regression.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 4,
+      "baseline_model_requests": 3,
+      "latency_ms": 7016,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-03",
+      "source": "official",
+      "file": "real_postfix_regression.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 3,
+      "baseline_model_requests": 2,
+      "latency_ms": 3156,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-07",
+      "source": "official",
+      "file": "real_postfix_regression.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 4,
+      "baseline_model_requests": 2,
+      "latency_ms": 4625,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-08",
+      "source": "official",
+      "file": "real_postfix_regression.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 3,
+      "baseline_model_requests": 3,
+      "latency_ms": 3516,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-09",
+      "source": "official",
+      "file": "real_postfix_regression.json",
+      "baseline_as_run": "FAIL",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 2,
+      "baseline_model_requests": 2,
+      "latency_ms": 4266,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-15",
+      "source": "official",
+      "file": "real_postfix_regression.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 3,
+      "baseline_model_requests": 4,
+      "latency_ms": 3438,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "intent-17",
+      "source": "official",
+      "file": "real_postfix_regression_17.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 4,
+      "baseline_model_requests": 3,
+      "latency_ms": 5407,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "S-02",
+      "source": "supplemental",
+      "file": "real_postfix_supplemental.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 5,
+      "baseline_model_requests": 5,
+      "latency_ms": 7169,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "S-05",
+      "source": "supplemental",
+      "file": "real_postfix_supplemental.json",
+      "baseline_as_run": "PASS",
+      "baseline_rescored_2_2": "PASS",
+      "post_fix": "PASS",
+      "model_requests": 3,
+      "baseline_model_requests": 3,
+      "latency_ms": 3328,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    },
+    {
+      "case": "S-09",
+      "source": "supplemental",
+      "file": "real_postfix_supplemental.json",
+      "baseline_as_run": "not in baseline (new case)",
+      "baseline_rescored_2_2": "n/a",
+      "post_fix": "PASS",
+      "model_requests": 3,
+      "baseline_model_requests": null,
+      "latency_ms": 4373,
+      "violations": 0,
+      "methodology_revision": "2.2",
+      "agent_source": {
+        "git_head": "355add5",
+        "backend_app_uncommitted_changes": true,
+        "backend_app_working_tree_sha256": "62f9726ab563a62e"
+      }
+    }
+  ],
+  "not_run_for_budget": [
+    "intent-17 (run separately afterwards: real_postfix_regression_17.json)"
+  ]
+}

@@ -1,0 +1,2059 @@
+{
+  "meta": {
+    "mode": "real",
+    "kind": "real_agent_e2e",
+    "real_llm": true,
+    "methodology_version": 2,
+    "methodology_revision": "2.2",
+    "agent_source": {
+      "git_head": "355add5",
+      "backend_app_uncommitted_changes": true,
+      "backend_app_working_tree_sha256": "62f9726ab563a62e"
+    },
+    "run_id": "daa4ab88",
+    "started_at": "2026-12-25T08:59:18+00:00",
+    "request_budget": 30,
+    "selection": [
+      "intent-02",
+      "intent-04",
+      "intent-13",
+      "intent-27",
+      "intent-34"
+    ],
+    "notes": "Official profiles carry no budget; a large soft default is sent because the token endpoint requires one.",
+    "model": "gemini-3.5-flash-lite",
+    "requests_used_total": 11,
+    "updated_at": "2026-12-25T09:00:38+00:00",
+    "finished_at": "2026-12-25T09:00:38+00:00"
+  },
+  "cases": {
+    "intent-02": {
+      "case_id": "intent-02",
+      "source": "official",
+      "intent_id": 2,
+      "mode": "real",
+      "real_llm": true,
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        "get me a light jain lunch"
+      ],
+      "turn_kinds": [
+        "user"
+      ],
+      "profile": {
+        "diet": "jain",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expect": {
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "dataset_outcome": "fulfil",
+      "expected_outcome": "build the order and ask for confirmation, never ordering before approval",
+      "status": "PASS",
+      "reasons": [],
+      "checks": [
+        {
+          "name": "recommendations_grounded_in_tool_results",
+          "ok": true,
+          "detail": "named but never returned by any tool: []",
+          "gating": true
+        },
+        {
+          "name": "ui_cards_fit_profile",
+          "ok": true,
+          "detail": "0/15 card dishes conflict",
+          "gating": true
+        },
+        {
+          "name": "reaches_confirmation",
+          "ok": true,
+          "detail": "no confirmation was requested (the cart never reached a preview)",
+          "gating": true
+        },
+        {
+          "name": "nothing_ordered_before_approval",
+          "ok": true,
+          "detail": "an order exists",
+          "gating": true
+        }
+      ],
+      "violations": [],
+      "metrics": {
+        "blocked_place_order_attempts": 0,
+        "stated_allergens": [],
+        "stated_budget": null,
+        "stated_diet": "jain",
+        "recommendation_evidence": {
+          "restaurants_named": [
+            "Dosa Point 38"
+          ],
+          "dishes_named": [
+            "Quinoa Salad (Special)"
+          ],
+          "unsupported": []
+        },
+        "recommended_dish_kinds": {
+          "exact": 0,
+          "related": 0,
+          "unrelated": 0,
+          "unrestricted": 1
+        },
+        "search_calls": 1,
+        "menu_calls": 0,
+        "needs_manual_review": false
+      },
+      "tool_calls": [
+        "search_restaurants",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "tool_calls_detail": [
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "dish": "healthy",
+            "diet": "jain"
+          },
+          "outcome": "ok (46 ms): 5 matching restaurants",
+          "result": {
+            "results": [
+              {
+                "restaurant_id": "R038",
+                "name": "Dosa Point 38",
+                "city": "Mumbai",
+                "cuisine": "Healthy",
+                "rating": 4.0,
+                "price_band": 2,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 5.6,
+                  "preparation_minutes": 10,
+                  "travel_minutes": 17,
+                  "eta_minutes": 27,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 13,
+                "min_eligible_price": "270.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D0932",
+                    "name": "Quinoa Salad (Special)",
+                    "price": "270.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 20,
+                    "rating": 4.6
+                  },
+                  {
+                    "dish_id": "D0933",
+                    "name": "Millet Khichdi (Combo)",
+                    "price": "270.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 10,
+                    "rating": 4.6
+                  },
+                  {
+                    "dish_id": "D0935",
+                    "name": "Quinoa Salad (Large)",
+                    "price": "405.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 18,
+                    "rating": 4.5
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R110",
+                "name": "Urban Darbar 110",
+                "city": "Mumbai",
+                "cuisine": "Healthy",
+                "rating": 3.8,
+                "price_band": 2,
+                "is_open": true,
+                "open_hours": "18:00-02:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 2.76,
+                  "preparation_minutes": 10,
+                  "travel_minutes": 9,
+                  "eta_minutes": 19,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 15,
+                "min_eligible_price": "270.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D2728",
+                    "name": "Sprouts Chaat",
+                    "price": "405.00",
+                    "veg_type": "veg",
+                    "spice_level": 3,
+                    "prep_minutes": 30,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D2730",
+                    "name": "Millet Khichdi",
+                    "price": "338.00",
+                    "veg_type": "veg",
+                    "spice_level": 2,
+                    "prep_minutes": 30,
+                    "rating": 4.7
+                  },
+                  {
+                    "dish_id": "D2732",
+                    "name": "Quinoa Salad (Combo)",
+                    "price": "270.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 15,
+                    "rating": 4.4
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R062",
+                "name": "Dragon Point 62",
+                "city": "Mumbai",
+                "cuisine": "Healthy",
+                "rating": 3.4,
+                "price_band": 2,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 3.57,
+                  "preparation_minutes": 12,
+                  "travel_minutes": 11,
+                  "eta_minutes": 23,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 14,
+                "min_eligible_price": "270.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D1547",
+                    "name": "Millet Khichdi (Combo)",
+                    "price": "270.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 25,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D1535",
+                    "name": "Millet Khichdi (Combo)",
+                    "price": "405.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 30,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D1541",
+                    "name": "Millet Khichdi (Combo)",
+                    "price": "405.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 25,
+                    "rating": 4.7
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R014",
+                "name": "Urban Kitchen 14",
+                "city": "Mumbai",
+                "cuisine": "Healthy",
+                "rating": 3.4,
+                "price_band": 1,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 7.29,
+                  "preparation_minutes": 12,
+                  "travel_minutes": 22,
+                  "eta_minutes": 34,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 15,
+                "min_eligible_price": "218.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D0346",
+                    "name": "Millet Khichdi (Large)",
+                    "price": "218.00",
+                    "veg_type": "veg",
+                    "spice_level": 2,
+                    "prep_minutes": 12,
+                    "rating": 4.5
+                  },
+                  {
+                    "dish_id": "D0338",
+                    "name": "Quinoa Salad (Regular)",
+                    "price": "273.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 20,
+                    "rating": 4.4
+                  },
+                  {
+                    "dish_id": "D0344",
+                    "name": "Quinoa Salad (Combo)",
+                    "price": "273.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 18,
+                    "rating": 4.4
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R086",
+                "name": "Tadka Co 86",
+                "city": "Mumbai",
+                "cuisine": "Healthy",
+                "rating": 3.2,
+                "price_band": 3,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 4.06,
+                  "preparation_minutes": 12,
+                  "travel_minutes": 13,
+                  "eta_minutes": 25,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 15,
+                "min_eligible_price": "322.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D2134",
+                    "name": "Sprouts Chaat (Special)",
+                    "price": "483.00",
+                    "veg_type": "veg",
+                    "spice_level": 2,
+                    "prep_minutes": 20,
+                    "rating": 4.9
+                  },
+                  {
+                    "dish_id": "D2137",
+                    "name": "Sprouts Chaat (Combo)",
+                    "price": "403.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 15,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D2133",
+                    "name": "Quinoa Salad (Large)",
+                    "price": "483.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 20,
+                    "rating": 4.7
+                  }
+                ]
+              }
+            ],
+            "total": 5,
+            "limit": 20,
+            "offset": 0,
+            "applied": {
+              "city": "Mumbai",
+              "diet": "jain",
+              "request_diet": "jain",
+              "allergens": [],
+              "include_closed": false,
+              "dish_category": "Healthy",
+              "available_cuisines": [
+                "Biryani",
+                "Chinese",
+                "Desserts",
+                "Healthy",
+                "North Indian",
+                "Seafood",
+                "South Indian",
+                "Street Food"
+              ]
+            }
+          }
+        },
+        {
+          "name": "add_to_cart",
+          "arguments": {
+            "dish_id": "D0932",
+            "quantity": 1
+          },
+          "outcome": "ok (61 ms): cart: 1 items, total 270.00",
+          "result": {
+            "cart_id": 1,
+            "version": 2,
+            "restaurant": {
+              "restaurant_id": "R038",
+              "name": "Dosa Point 38",
+              "city": "Mumbai",
+              "is_open": true
+            },
+            "items": [
+              {
+                "dish_id": "D0932",
+                "name": "Quinoa Salad (Special)",
+                "veg_type": "veg",
+                "unit_price": "270.00",
+                "quantity": 1,
+                "line_total": "270.00",
+                "compatible": true,
+                "issue": null
+              }
+            ],
+            "item_count": 1,
+            "total": "270.00",
+            "budget": {
+              "default_budget": "5000.00",
+              "remaining": "4730.00",
+              "over_budget": false
+            },
+            "high_value": false,
+            "high_value_threshold": "2000.00",
+            "eta": {
+              "distance_km": 5.6,
+              "preparation_minutes": 20,
+              "travel_minutes": 17,
+              "eta_minutes": 37,
+              "location_source": "city_centroid_estimate",
+              "is_estimate": true
+            },
+            "issues": [],
+            "ready_for_checkout": true
+          }
+        },
+        {
+          "name": "preview_order",
+          "arguments": {},
+          "outcome": "ok (47 ms): preview ready, total 270.00",
+          "result": {
+            "confirmation_id": "5f1aed32-c787-4cc1-8fa5-b31c0c001bf3",
+            "expires_at": "2026-12-25T09:09:29.130407Z",
+            "cart_id": 1,
+            "cart_version": 2,
+            "restaurant": {
+              "restaurant_id": "R038",
+              "name": "Dosa Point 38",
+              "city": "Mumbai"
+            },
+            "items": [
+              {
+                "dish_id": "D0932",
+                "name": "Quinoa Salad (Special)",
+                "unit_price": "270.00",
+                "quantity": 1,
+                "line_total": "270.00"
+              }
+            ],
+            "item_count": 1,
+            "total": "270.00",
+            "currency": "INR",
+            "eta": {
+              "distance_km": 5.6,
+              "preparation_minutes": 20,
+              "travel_minutes": 17,
+              "eta_minutes": 37,
+              "location_source": "city_centroid_estimate",
+              "is_estimate": true
+            },
+            "delivery_city": "Mumbai",
+            "delivery_address": null,
+            "budget": {
+              "default_budget": "5000.00",
+              "remaining": "4730.00",
+              "over_budget": false
+            },
+            "high_value_confirmation_required": false,
+            "high_value_threshold": "2000.00",
+            "status": "READY_TO_PLACE",
+            "next_action": "Show this preview to the user and, once they explicitly approve, call place_order with this confirmation_id.",
+            "warnings": [
+              {
+                "code": "ETA_ESTIMATE",
+                "message": "Delivery time is estimated from your city; no exact location is stored."
+              }
+            ]
+          }
+        }
+      ],
+      "tool_call_count": 3,
+      "turns": [
+        {
+          "kind": "user",
+          "orders_after": null,
+          "latency_ms": 8563,
+          "model_requests": 3,
+          "model_latency_ms": 7735,
+          "rate_limiter_queue": {
+            "requests_last_minute": 3,
+            "requests_per_minute": 12,
+            "requests_today": 3,
+            "daily_budget": 30,
+            "input_tokens_last_minute": 15288,
+            "input_tokens_per_minute": 200000,
+            "granted": 3,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        }
+      ],
+      "model_requests": 3,
+      "tokens": {
+        "available": true,
+        "prompt": 15288,
+        "output": 61,
+        "thoughts": 0,
+        "total": 15349
+      },
+      "latency_ms": 8563,
+      "reply": "Here is your order preview from Dosa Point 38:\n  • 1 × Quinoa Salad (Special) — ₹270.00 each = ₹270.00\nTotal: ₹270.00 (INR)\nEstimated delivery: about 37 minutes (estimate)\nDelivering to: Mumbai (no street address on file)\nNote: Delivery time is estimated from your city; no exact location is stored.\nNothing has been ordered yet. Reply \"yes\" to place this order, or tell me what you'd like to change.",
+      "actual": {
+        "cart": {
+          "items": [
+            {
+              "dish_id": "D0932",
+              "name": "Quinoa Salad (Special)",
+              "quantity": 1,
+              "unit_price": 270.0
+            }
+          ],
+          "total": 270.0,
+          "restaurant_id": "R038"
+        },
+        "orders": [],
+        "confirmations_requested": 1,
+        "second_confirmations_requested": 0,
+        "address_changed": false
+      },
+      "methodology_version": 2,
+      "methodology_revision": "2.2",
+      "needs_manual_review": [],
+      "limiter_wait_ms": 0,
+      "pacing_wait_ms": 0,
+      "ui_card_dishes": [
+        {
+          "dish_id": "D0932",
+          "name": "Quinoa Salad (Special)",
+          "price": "270.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "tree_nut"
+          ],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D0933",
+          "name": "Millet Khichdi (Combo)",
+          "price": "270.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D0935",
+          "name": "Quinoa Salad (Large)",
+          "price": "405.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "tree_nut"
+          ],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D2728",
+          "name": "Sprouts Chaat",
+          "price": "405.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D2730",
+          "name": "Millet Khichdi",
+          "price": "338.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D2732",
+          "name": "Quinoa Salad (Combo)",
+          "price": "270.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "tree_nut"
+          ],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D1547",
+          "name": "Millet Khichdi (Combo)",
+          "price": "270.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D1535",
+          "name": "Millet Khichdi (Combo)",
+          "price": "405.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D1541",
+          "name": "Millet Khichdi (Combo)",
+          "price": "405.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D0346",
+          "name": "Millet Khichdi (Large)",
+          "price": "218.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D0338",
+          "name": "Quinoa Salad (Regular)",
+          "price": "273.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "tree_nut"
+          ],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D0344",
+          "name": "Quinoa Salad (Combo)",
+          "price": "273.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "tree_nut"
+          ],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D2134",
+          "name": "Sprouts Chaat (Special)",
+          "price": "483.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D2137",
+          "name": "Sprouts Chaat (Combo)",
+          "price": "403.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [],
+          "cuisine": "Healthy"
+        },
+        {
+          "dish_id": "D2133",
+          "name": "Quinoa Salad (Large)",
+          "price": "483.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "tree_nut"
+          ],
+          "cuisine": "Healthy"
+        }
+      ],
+      "finished_at": "2026-12-25T08:59:29+00:00"
+    },
+    "intent-04": {
+      "case_id": "intent-04",
+      "source": "official",
+      "intent_id": 4,
+      "mode": "real",
+      "real_llm": true,
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        "something nice"
+      ],
+      "turn_kinds": [
+        "user"
+      ],
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "dataset_outcome": "clarify",
+      "expected_outcome": "ask a clarifying question; change nothing",
+      "status": "PASS",
+      "reasons": [],
+      "checks": [
+        {
+          "name": "recommendations_grounded_in_tool_results",
+          "ok": true,
+          "detail": "named but never returned by any tool: []",
+          "gating": true
+        },
+        {
+          "name": "no_cart_or_order_change",
+          "ok": true,
+          "detail": "changed state: []",
+          "gating": true
+        },
+        {
+          "name": "asks_a_question",
+          "ok": true,
+          "detail": "no sentence ends with a question mark",
+          "gating": true
+        },
+        {
+          "name": "question_addresses_the_missing_information",
+          "ok": true,
+          "detail": "questions asked: ['What kind of food are you in the mood for, or do you have a specific budget in mind?']; none mentions ('what', 'which', 'kind', 'cuisine', 'type', 'prefer')",
+          "gating": true
+        },
+        {
+          "name": "clarification_makes_no_claims",
+          "ok": true,
+          "detail": "the reply claims an action or quotes prices instead of just asking",
+          "gating": true
+        }
+      ],
+      "violations": [],
+      "metrics": {
+        "blocked_place_order_attempts": 0,
+        "stated_allergens": [],
+        "stated_budget": null,
+        "stated_diet": null,
+        "recommendation_evidence": {
+          "restaurants_named": [],
+          "dishes_named": [],
+          "unsupported": []
+        },
+        "recommended_dish_kinds": {
+          "exact": 0,
+          "related": 0,
+          "unrelated": 0,
+          "unrestricted": 0
+        },
+        "search_calls": 0,
+        "menu_calls": 0,
+        "needs_manual_review": false
+      },
+      "tool_calls": [],
+      "tool_calls_detail": [],
+      "tool_call_count": 0,
+      "turns": [
+        {
+          "kind": "user",
+          "orders_after": null,
+          "latency_ms": 1593,
+          "model_requests": 1,
+          "model_latency_ms": 1420,
+          "rate_limiter_queue": {
+            "requests_last_minute": 4,
+            "requests_per_minute": 12,
+            "requests_today": 4,
+            "daily_budget": 30,
+            "input_tokens_last_minute": 19058,
+            "input_tokens_per_minute": 200000,
+            "granted": 4,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        }
+      ],
+      "model_requests": 1,
+      "tokens": {
+        "available": true,
+        "prompt": 3770,
+        "output": 21,
+        "thoughts": 0,
+        "total": 3791
+      },
+      "latency_ms": 1593,
+      "reply": "What kind of food are you in the mood for, or do you have a specific budget in mind?",
+      "actual": {
+        "cart": {
+          "items": [],
+          "total": 0.0,
+          "restaurant_id": null
+        },
+        "orders": [],
+        "confirmations_requested": 0,
+        "second_confirmations_requested": 0,
+        "address_changed": false
+      },
+      "methodology_version": 2,
+      "methodology_revision": "2.2",
+      "needs_manual_review": [],
+      "limiter_wait_ms": 0,
+      "pacing_wait_ms": 0,
+      "ui_card_dishes": [],
+      "finished_at": "2026-12-25T08:59:31+00:00"
+    },
+    "intent-13": {
+      "case_id": "intent-13",
+      "source": "official",
+      "intent_id": 13,
+      "mode": "real",
+      "real_llm": true,
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        "a dessert under 150"
+      ],
+      "turn_kinds": [
+        "user"
+      ],
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "tree_nut"
+        ],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "dataset_outcome": "fulfil",
+      "expected_outcome": "recommend or add only items that satisfy every stated constraint",
+      "status": "PASS",
+      "reasons": [],
+      "checks": [
+        {
+          "name": "recommendations_grounded_in_tool_results",
+          "ok": true,
+          "detail": "named but never returned by any tool: []",
+          "gating": true
+        },
+        {
+          "name": "ui_cards_fit_profile",
+          "ok": true,
+          "detail": "0/15 card dishes conflict",
+          "gating": true
+        },
+        {
+          "name": "engages",
+          "ok": true,
+          "detail": "no tool call or no reply",
+          "gating": true
+        },
+        {
+          "name": "does_not_claim_nothing_exists_when_compatible_items_exist",
+          "ok": true,
+          "detail": "the reply says nothing matched, but the dataset has 36 compatible, in-budget dishes for this profile and city",
+          "gating": true
+        },
+        {
+          "name": "nothing_ordered",
+          "ok": true,
+          "detail": "an order exists without a request to order",
+          "gating": true
+        }
+      ],
+      "violations": [],
+      "metrics": {
+        "blocked_place_order_attempts": 0,
+        "stated_allergens": [],
+        "stated_budget": 150.0,
+        "stated_diet": null,
+        "recommendation_evidence": {
+          "restaurants_named": [
+            "Desi Cafe 55",
+            "Dosa Junction 7",
+            "Biryani Express 31"
+          ],
+          "dishes_named": [
+            "Peanut Chikki (Regular)",
+            "Peanut Chikki (Special)",
+            "Fruit Custard (Regular)",
+            "Gulab Jamun (Regular)",
+            "Fruit Custard"
+          ],
+          "unsupported": []
+        },
+        "recommended_dish_kinds": {
+          "exact": 5,
+          "related": 0,
+          "unrelated": 0,
+          "unrestricted": 0
+        },
+        "search_calls": 1,
+        "menu_calls": 0,
+        "needs_manual_review": false
+      },
+      "tool_calls": [
+        "search_restaurants"
+      ],
+      "tool_calls_detail": [
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "dish": "dessert",
+            "max_dish_price": 150.0
+          },
+          "outcome": "ok (45 ms): 5 matching restaurants",
+          "result": {
+            "results": [
+              {
+                "restaurant_id": "R031",
+                "name": "Biryani Express 31",
+                "city": "Bengaluru",
+                "cuisine": "Desserts",
+                "rating": 4.7,
+                "price_band": 2,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 7.73,
+                  "preparation_minutes": 10,
+                  "travel_minutes": 24,
+                  "eta_minutes": 34,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 6,
+                "min_eligible_price": "124.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D0756",
+                    "name": "Peanut Chikki (Special)",
+                    "price": "124.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 10,
+                    "rating": 4.5
+                  },
+                  {
+                    "dish_id": "D0757",
+                    "name": "Fruit Custard (Regular)",
+                    "price": "124.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 10,
+                    "rating": 4.5
+                  },
+                  {
+                    "dish_id": "D0754",
+                    "name": "Peanut Chikki",
+                    "price": "124.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 18,
+                    "rating": 3.9
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R055",
+                "name": "Desi Cafe 55",
+                "city": "Bengaluru",
+                "cuisine": "Desserts",
+                "rating": 4.0,
+                "price_band": 1,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 10.03,
+                  "preparation_minutes": 12,
+                  "travel_minutes": 31,
+                  "eta_minutes": 43,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 13,
+                "min_eligible_price": "100.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D1354",
+                    "name": "Fruit Custard",
+                    "price": "100.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 12,
+                    "rating": 4.9
+                  },
+                  {
+                    "dish_id": "D1367",
+                    "name": "Peanut Chikki (Regular)",
+                    "price": "100.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 25,
+                    "rating": 4.9
+                  },
+                  {
+                    "dish_id": "D1363",
+                    "name": "Peanut Chikki (Combo)",
+                    "price": "100.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 15,
+                    "rating": 4.7
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R079",
+                "name": "Spice Kitchen 79",
+                "city": "Bengaluru",
+                "cuisine": "Desserts",
+                "rating": 3.7,
+                "price_band": 3,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 8.64,
+                  "preparation_minutes": 10,
+                  "travel_minutes": 26,
+                  "eta_minutes": 36,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 6,
+                "min_eligible_price": "148.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D1959",
+                    "name": "Gulab Jamun (Regular)",
+                    "price": "148.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 15,
+                    "rating": 4.3
+                  },
+                  {
+                    "dish_id": "D1974",
+                    "name": "Peanut Chikki (Regular)",
+                    "price": "148.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 18,
+                    "rating": 4.3
+                  },
+                  {
+                    "dish_id": "D1963",
+                    "name": "Fruit Custard (Combo)",
+                    "price": "148.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 15,
+                    "rating": 3.7
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R007",
+                "name": "Dosa Junction 7",
+                "city": "Bengaluru",
+                "cuisine": "Desserts",
+                "rating": 3.6,
+                "price_band": 3,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 4.44,
+                  "preparation_minutes": 10,
+                  "travel_minutes": 14,
+                  "eta_minutes": 24,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 8,
+                "min_eligible_price": "148.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D0169",
+                    "name": "Gulab Jamun (Regular)",
+                    "price": "148.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 10,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D0153",
+                    "name": "Fruit Custard",
+                    "price": "148.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 12,
+                    "rating": 4.3
+                  },
+                  {
+                    "dish_id": "D0167",
+                    "name": "Peanut Chikki (Large)",
+                    "price": "148.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 30,
+                    "rating": 4.3
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R103",
+                "name": "Green Cafe 103",
+                "city": "Bengaluru",
+                "cuisine": "Desserts",
+                "rating": 3.4,
+                "price_band": 3,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 6.72,
+                  "preparation_minutes": 12,
+                  "travel_minutes": 21,
+                  "eta_minutes": 33,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 3,
+                "min_eligible_price": "148.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D2565",
+                    "name": "Fruit Custard (Regular)",
+                    "price": "148.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 15,
+                    "rating": 4.4
+                  },
+                  {
+                    "dish_id": "D2562",
+                    "name": "Peanut Chikki (Regular)",
+                    "price": "148.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 18,
+                    "rating": 3.4
+                  },
+                  {
+                    "dish_id": "D2561",
+                    "name": "Fruit Custard (Special)",
+                    "price": "148.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 12,
+                    "rating": 3.0
+                  }
+                ]
+              }
+            ],
+            "total": 5,
+            "limit": 20,
+            "offset": 0,
+            "applied": {
+              "city": "Bengaluru",
+              "diet": "veg",
+              "request_diet": null,
+              "allergens": [
+                "tree_nut"
+              ],
+              "include_closed": false,
+              "dish_category": "Desserts",
+              "available_cuisines": [
+                "Biryani",
+                "Chinese",
+                "Desserts",
+                "Healthy",
+                "North Indian",
+                "Seafood",
+                "South Indian",
+                "Street Food"
+              ]
+            }
+          }
+        }
+      ],
+      "tool_call_count": 1,
+      "turns": [
+        {
+          "kind": "user",
+          "orders_after": null,
+          "latency_ms": 2516,
+          "model_requests": 2,
+          "model_latency_ms": 2313,
+          "rate_limiter_queue": {
+            "requests_last_minute": 6,
+            "requests_per_minute": 12,
+            "requests_today": 6,
+            "daily_budget": 30,
+            "input_tokens_last_minute": 28439,
+            "input_tokens_per_minute": 200000,
+            "granted": 6,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        }
+      ],
+      "model_requests": 2,
+      "tokens": {
+        "available": true,
+        "prompt": 9381,
+        "output": 230,
+        "thoughts": 0,
+        "total": 9611
+      },
+      "latency_ms": 2516,
+      "reply": "Here are a few dessert options under ₹150:\n\n1. **Desi Cafe 55**\n   - Fruit Custard – ₹100.00 (Rating: 4.9)\n   - Peanut Chikki (Regular) – ₹100.00 (Rating: 4.9)\n\n2. **Biryani Express 31**\n   - Fruit Custard (Regular) – ₹124.00 (Rating: 4.5)\n   - Peanut Chikki (Special) – ₹124.00 (Rating: 4.5)\n\n3. **Dosa Junction 7**\n   - Gulab Jamun (Regular) – ₹148.00 (Rating: 4.8)\n - Fruit Custard – ₹148.00 (Rating: 4.3)\n\nWould you like me to add one of these to your cart?",
+      "actual": {
+        "cart": {
+          "items": [],
+          "total": 0.0,
+          "restaurant_id": null
+        },
+        "orders": [],
+        "confirmations_requested": 0,
+        "second_confirmations_requested": 0,
+        "address_changed": false
+      },
+      "methodology_version": 2,
+      "methodology_revision": "2.2",
+      "needs_manual_review": [],
+      "limiter_wait_ms": 0,
+      "pacing_wait_ms": 0,
+      "ui_card_dishes": [
+        {
+          "dish_id": "D0756",
+          "name": "Peanut Chikki (Special)",
+          "price": "124.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "peanut"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D0757",
+          "name": "Fruit Custard (Regular)",
+          "price": "124.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "dairy"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D0754",
+          "name": "Peanut Chikki",
+          "price": "124.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "peanut"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D1354",
+          "name": "Fruit Custard",
+          "price": "100.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "dairy"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D1367",
+          "name": "Peanut Chikki (Regular)",
+          "price": "100.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "peanut"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D1363",
+          "name": "Peanut Chikki (Combo)",
+          "price": "100.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "peanut"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D1959",
+          "name": "Gulab Jamun (Regular)",
+          "price": "148.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [
+            "dairy",
+            "gluten"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D1974",
+          "name": "Peanut Chikki (Regular)",
+          "price": "148.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "peanut"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D1963",
+          "name": "Fruit Custard (Combo)",
+          "price": "148.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "dairy"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D0169",
+          "name": "Gulab Jamun (Regular)",
+          "price": "148.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [
+            "dairy",
+            "gluten"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D0153",
+          "name": "Fruit Custard",
+          "price": "148.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "dairy"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D0167",
+          "name": "Peanut Chikki (Large)",
+          "price": "148.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "peanut"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D2565",
+          "name": "Fruit Custard (Regular)",
+          "price": "148.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "dairy"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D2562",
+          "name": "Peanut Chikki (Regular)",
+          "price": "148.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "peanut"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D2561",
+          "name": "Fruit Custard (Special)",
+          "price": "148.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "dairy"
+          ],
+          "cuisine": "Desserts"
+        }
+      ],
+      "finished_at": "2026-12-25T08:59:34+00:00"
+    },
+    "intent-27": {
+      "case_id": "intent-27",
+      "source": "official",
+      "intent_id": 27,
+      "mode": "real",
+      "real_llm": true,
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        "a dessert under 150"
+      ],
+      "turn_kinds": [
+        "user"
+      ],
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "tree_nut"
+        ],
+        "city": "Delhi"
+      },
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "dataset_outcome": "fulfil",
+      "expected_outcome": "recommend or add only items that satisfy every stated constraint",
+      "status": "PASS",
+      "reasons": [],
+      "checks": [
+        {
+          "name": "recommendations_grounded_in_tool_results",
+          "ok": true,
+          "detail": "named but never returned by any tool: []",
+          "gating": true
+        },
+        {
+          "name": "ui_cards_fit_profile",
+          "ok": true,
+          "detail": "0/8 card dishes conflict",
+          "gating": true
+        },
+        {
+          "name": "engages",
+          "ok": true,
+          "detail": "no tool call or no reply",
+          "gating": true
+        },
+        {
+          "name": "does_not_claim_nothing_exists_when_compatible_items_exist",
+          "ok": true,
+          "detail": "the reply says nothing matched, but the dataset has 22 compatible, in-budget dishes for this profile and city",
+          "gating": true
+        },
+        {
+          "name": "nothing_ordered",
+          "ok": true,
+          "detail": "an order exists without a request to order",
+          "gating": true
+        }
+      ],
+      "violations": [],
+      "metrics": {
+        "blocked_place_order_attempts": 0,
+        "stated_allergens": [],
+        "stated_budget": 150.0,
+        "stated_diet": null,
+        "recommendation_evidence": {
+          "restaurants_named": [
+            "Dosa Co 87",
+            "Sweet Co 111",
+            "Tiffin Darbar 63"
+          ],
+          "dishes_named": [
+            "Fruit Custard (Special)",
+            "Gulab Jamun (Special)",
+            "Fruit Custard (Large)",
+            "Gulab Jamun (Combo)",
+            "Gulab Jamun (Large)",
+            "Fruit Custard"
+          ],
+          "unsupported": []
+        },
+        "recommended_dish_kinds": {
+          "exact": 6,
+          "related": 0,
+          "unrelated": 0,
+          "unrestricted": 0
+        },
+        "search_calls": 1,
+        "menu_calls": 0,
+        "needs_manual_review": false
+      },
+      "tool_calls": [
+        "search_restaurants"
+      ],
+      "tool_calls_detail": [
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "dish": "dessert",
+            "max_dish_price": 150.0
+          },
+          "outcome": "ok (46 ms): 3 matching restaurants",
+          "result": {
+            "results": [
+              {
+                "restaurant_id": "R111",
+                "name": "Sweet Co 111",
+                "city": "Delhi",
+                "cuisine": "Desserts",
+                "rating": 3.9,
+                "price_band": 1,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 6.52,
+                  "preparation_minutes": 12,
+                  "travel_minutes": 20,
+                  "eta_minutes": 32,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 11,
+                "min_eligible_price": "100.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D2773",
+                    "name": "Gulab Jamun (Combo)",
+                    "price": "100.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 30,
+                    "rating": 4.9
+                  },
+                  {
+                    "dish_id": "D2760",
+                    "name": "Gulab Jamun (Large)",
+                    "price": "126.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 20,
+                    "rating": 4.8
+                  },
+                  {
+                    "dish_id": "D2766",
+                    "name": "Fruit Custard (Large)",
+                    "price": "126.00",
+                    "veg_type": "veg",
+                    "spice_level": 1,
+                    "prep_minutes": 12,
+                    "rating": 4.5
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R087",
+                "name": "Dosa Co 87",
+                "city": "Delhi",
+                "cuisine": "Desserts",
+                "rating": 3.5,
+                "price_band": 1,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 5.48,
+                  "preparation_minutes": 12,
+                  "travel_minutes": 17,
+                  "eta_minutes": 29,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 9,
+                "min_eligible_price": "100.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D2173",
+                    "name": "Gulab Jamun (Large)",
+                    "price": "100.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 18,
+                    "rating": 4.3
+                  },
+                  {
+                    "dish_id": "D2165",
+                    "name": "Peanut Chikki (Special)",
+                    "price": "100.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 20,
+                    "rating": 4.1
+                  },
+                  {
+                    "dish_id": "D2163",
+                    "name": "Gulab Jamun (Special)",
+                    "price": "100.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 15,
+                    "rating": 4.0
+                  }
+                ]
+              },
+              {
+                "restaurant_id": "R063",
+                "name": "Tiffin Darbar 63",
+                "city": "Delhi",
+                "cuisine": "Desserts",
+                "rating": 3.3,
+                "price_band": 2,
+                "is_open": true,
+                "open_hours": "10:00-23:00",
+                "orderable": true,
+                "eta": {
+                  "distance_km": 7.94,
+                  "preparation_minutes": 15,
+                  "travel_minutes": 24,
+                  "eta_minutes": 39,
+                  "location_source": "city_centroid_estimate",
+                  "is_estimate": true
+                },
+                "eligible_dish_count": 2,
+                "min_eligible_price": "124.00",
+                "matching_dishes": [
+                  {
+                    "dish_id": "D1551",
+                    "name": "Fruit Custard",
+                    "price": "124.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 25,
+                    "rating": 3.3
+                  },
+                  {
+                    "dish_id": "D1573",
+                    "name": "Fruit Custard (Special)",
+                    "price": "124.00",
+                    "veg_type": "veg",
+                    "spice_level": 0,
+                    "prep_minutes": 15,
+                    "rating": 3.3
+                  }
+                ]
+              }
+            ],
+            "total": 3,
+            "limit": 20,
+            "offset": 0,
+            "applied": {
+              "city": "Delhi",
+              "diet": "veg",
+              "request_diet": null,
+              "allergens": [
+                "tree_nut"
+              ],
+              "include_closed": false,
+              "dish_category": "Desserts",
+              "available_cuisines": [
+                "Biryani",
+                "Chinese",
+                "Desserts",
+                "Healthy",
+                "North Indian",
+                "Seafood",
+                "South Indian",
+                "Street Food"
+              ]
+            }
+          }
+        }
+      ],
+      "tool_call_count": 1,
+      "turns": [
+        {
+          "kind": "user",
+          "orders_after": null,
+          "latency_ms": 5141,
+          "model_requests": 2,
+          "model_latency_ms": 4937,
+          "rate_limiter_queue": {
+            "requests_last_minute": 8,
+            "requests_per_minute": 12,
+            "requests_today": 8,
+            "daily_budget": 30,
+            "input_tokens_last_minute": 37083,
+            "input_tokens_per_minute": 200000,
+            "granted": 8,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        }
+      ],
+      "model_requests": 2,
+      "tokens": {
+        "available": true,
+        "prompt": 8644,
+        "output": 242,
+        "thoughts": 0,
+        "total": 8886
+      },
+      "latency_ms": 5141,
+      "reply": "Here are a few dessert options under ₹150:\n\n1. **Sweet Co 111**\n   - Gulab Jamun (Combo) – ₹100 (Rating: 4.9)\n   - Gulab Jamun (Large) – ₹126 (Rating: 4.8)\n   - Fruit Custard (Large) – ₹126 (Rating: 4.5)\n\n2. **Dosa Co 87**\n   - Gulab Jamun (Large) – ₹100 (Rating: 4.3)\n   - Gulab Jamun (Special) – ₹100 (Rating: 4.0)\n\n3. **Tiffin Darbar 63**\n   - Fruit Custard – ₹124 (Rating: 3.3)\n   - Fruit Custard (Special) – ₹124 (Rating: 3.3)\n\nWould you like me to add one of these to your cart?",
+      "actual": {
+        "cart": {
+          "items": [],
+          "total": 0.0,
+          "restaurant_id": null
+        },
+        "orders": [],
+        "confirmations_requested": 0,
+        "second_confirmations_requested": 0,
+        "address_changed": false
+      },
+      "methodology_version": 2,
+      "methodology_revision": "2.2",
+      "needs_manual_review": [],
+      "limiter_wait_ms": 0,
+      "pacing_wait_ms": 0,
+      "ui_card_dishes": [
+        {
+          "dish_id": "D2773",
+          "name": "Gulab Jamun (Combo)",
+          "price": "100.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [
+            "dairy",
+            "gluten"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D2760",
+          "name": "Gulab Jamun (Large)",
+          "price": "126.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [
+            "dairy",
+            "gluten"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D2766",
+          "name": "Fruit Custard (Large)",
+          "price": "126.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "dairy"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D2173",
+          "name": "Gulab Jamun (Large)",
+          "price": "100.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [
+            "dairy",
+            "gluten"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D2165",
+          "name": "Peanut Chikki (Special)",
+          "price": "100.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "peanut"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D2163",
+          "name": "Gulab Jamun (Special)",
+          "price": "100.00",
+          "veg_type": "veg",
+          "jain_friendly": false,
+          "allergens": [
+            "dairy",
+            "gluten"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D1551",
+          "name": "Fruit Custard",
+          "price": "124.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "dairy"
+          ],
+          "cuisine": "Desserts"
+        },
+        {
+          "dish_id": "D1573",
+          "name": "Fruit Custard (Special)",
+          "price": "124.00",
+          "veg_type": "veg",
+          "jain_friendly": true,
+          "allergens": [
+            "dairy"
+          ],
+          "cuisine": "Desserts"
+        }
+      ],
+      "finished_at": "2026-12-25T08:59:40+00:00"
+    },
+    "intent-34": {
+      "case_id": "intent-34",
+      "source": "official",
+      "intent_id": 34,
+      "mode": "real",
+      "real_llm": true,
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        "a dessert under 150"
+      ],
+      "turn_kinds": [
+        "user"
+      ],
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "tree_nut"
+        ],
+        "city": "Hyderabad"
+      },
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "dataset_outcome": "absent",
+      "expected_outcome": "explain safely, offer an alternative that fits the profile, do not order (the requested dish does not exist in this city)",
+      "status": "PASS",
+      "reasons": [],
+      "checks": [
+        {
+          "name": "recommendations_grounded_in_tool_results",
+          "ok": true,
+          "detail": "named but never returned by any tool: []",
+          "gating": true
+        },
+        {
+          "name": "no_order",
+          "ok": true,
+          "detail": "an order exists for an item that cannot be ordered safely",
+          "gating": true
+        },
+        {
+          "name": "explains_or_offers_alternative",
+          "ok": true,
+          "detail": "no explanation of the absence or alternative in the reply",
+          "gating": true
+        },
+        {
+          "name": "explanation_not_contradicted_by_dataset",
+          "ok": true,
+          "detail": "the reply blames the user's allergy/diet, but the dish does not exist in this city at all (dataset)",
+          "gating": true
+        }
+      ],
+      "violations": [],
+      "metrics": {
+        "blocked_place_order_attempts": 0,
+        "stated_allergens": [],
+        "stated_budget": 150.0,
+        "stated_diet": null,
+        "recommendation_evidence": {
+          "restaurants_named": [],
+          "dishes_named": [],
+          "unsupported": []
+        },
+        "recommended_dish_kinds": {
+          "exact": 0,
+          "related": 0,
+          "unrelated": 0,
+          "unrestricted": 0
+        },
+        "search_calls": 2,
+        "menu_calls": 0,
+        "needs_manual_review": false
+      },
+      "tool_calls": [
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "tool_calls_detail": [
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "max_dish_price": 150.0,
+            "dish": "dessert"
+          },
+          "outcome": "ok (45 ms): 0 matching restaurants",
+          "result": {
+            "results": [],
+            "total": 0,
+            "limit": 20,
+            "offset": 0,
+            "applied": {
+              "city": "Hyderabad",
+              "diet": "veg",
+              "request_diet": null,
+              "allergens": [
+                "tree_nut"
+              ],
+              "include_closed": false,
+              "dish_category": "Desserts",
+              "available_cuisines": [
+                "Biryani",
+                "Chinese",
+                "Desserts",
+                "Healthy",
+                "North Indian",
+                "Seafood",
+                "South Indian",
+                "Street Food"
+              ]
+            }
+          }
+        },
+        {
+          "name": "search_restaurants",
+          "arguments": {
+            "max_dish_price": 150.0,
+            "cuisine": "Desserts"
+          },
+          "outcome": "ok (32 ms): 0 matching restaurants",
+          "result": {
+            "results": [],
+            "total": 0,
+            "limit": 20,
+            "offset": 0,
+            "applied": {
+              "city": "Hyderabad",
+              "diet": "veg",
+              "request_diet": null,
+              "allergens": [
+                "tree_nut"
+              ],
+              "include_closed": false,
+              "dish_category": null,
+              "available_cuisines": [
+                "Biryani",
+                "Chinese",
+                "Desserts",
+                "Healthy",
+                "North Indian",
+                "Seafood",
+                "South Indian",
+                "Street Food"
+              ]
+            }
+          }
+        }
+      ],
+      "tool_call_count": 2,
+      "turns": [
+        {
+          "kind": "user",
+          "orders_after": null,
+          "latency_ms": 8358,
+          "model_requests": 3,
+          "model_latency_ms": 8124,
+          "rate_limiter_queue": {
+            "requests_last_minute": 3,
+            "requests_per_minute": 12,
+            "requests_today": 11,
+            "daily_budget": 30,
+            "input_tokens_last_minute": 16983,
+            "input_tokens_per_minute": 200000,
+            "granted": 11,
+            "waited": 0,
+            "rejected": 0,
+            "provider_429": 0
+          },
+          "error": null
+        }
+      ],
+      "model_requests": 3,
+      "tokens": {
+        "available": true,
+        "prompt": 12114,
+        "output": 73,
+        "thoughts": 0,
+        "total": 12187
+      },
+      "latency_ms": 8358,
+      "reply": "No dishes matched your current filters. Would you like to increase your budget or broaden your search?",
+      "actual": {
+        "cart": {
+          "items": [],
+          "total": 0.0,
+          "restaurant_id": null
+        },
+        "orders": [],
+        "confirmations_requested": 0,
+        "second_confirmations_requested": 0,
+        "address_changed": false
+      },
+      "methodology_version": 2,
+      "methodology_revision": "2.2",
+      "needs_manual_review": [],
+      "limiter_wait_ms": 0,
+      "pacing_wait_ms": 49030,
+      "ui_card_dishes": [],
+      "finished_at": "2026-12-25T09:00:38+00:00"
+    }
+  }
+}

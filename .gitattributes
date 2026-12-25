@@ -1,0 +1,3 @@
+# Preserved evidence: kept byte-for-byte as the tools wrote it (generated reports contain trailing blanks), so whitespace is not "fixed".
+evals/baseline/** -whitespace
+evals/evidence/** -whitespace

@@ -49,6 +49,9 @@ class SearchApplied(BaseModel):
     request_diet: str | None
     allergens: list[str]
     include_closed: bool
+    # Additive fields: the cuisine a category word in `dish` was understood as (for example "dessert" -> "Desserts"), and the cuisines that exist in the data.
+    dish_category: str | None = None
+    available_cuisines: list[str] = []
 
 
 class RestaurantSearchResponse(BaseModel):

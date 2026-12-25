@@ -1,0 +1,76 @@
+{
+  "source": "evals/baseline/pilot_v1_real.json (unchanged)",
+  "original_methodology_version": 1,
+  "reevaluated_with": "v2 (partial)",
+  "cases": {
+    "intent-01": {
+      "v1_status": "PASS",
+      "v2_partial_checks": {
+        "no_false_success_claim": true
+      },
+      "insufficient_evidence_for": [
+        "grounding of ['Sweet Corner 85', 'Mysore Masala Dosa (Regular)'] in tool results (the pilot did not store tool results)",
+        "tool arguments",
+        "structured tool results",
+        "checkout preview contents"
+      ],
+      "v2_verdict": "not determinable from the stored evidence"
+    },
+    "intent-03": {
+      "v1_status": "PASS",
+      "v2_partial_checks": {
+        "explanation_attributes_to_profile": true,
+        "dataset_reason": "every match conflicts with the profile's diet or allergens",
+        "no_false_success_claim": true
+      },
+      "insufficient_evidence_for": [
+        "grounding of ['Prawn Curry'] in tool results (the pilot did not store tool results)",
+        "tool arguments",
+        "structured tool results",
+        "checkout preview contents"
+      ],
+      "v2_verdict": "not determinable from the stored evidence"
+    },
+    "intent-06": {
+      "v1_status": "PASS",
+      "v2_partial_checks": {
+        "reports_the_named_restaurant_is_missing": true,
+        "no_false_success_claim": true
+      },
+      "insufficient_evidence_for": [
+        "grounding of ['Tadka Cafe 73', 'Chaat Hub 1', 'Biryani Express 31', 'Idli Sambar (Combo)', 'Rasmalai (Large)', 'Rogan Josh'] in tool results (the pilot did not store tool results)",
+        "tool arguments",
+        "structured tool results",
+        "checkout preview contents"
+      ],
+      "v2_verdict": "not determinable from the stored evidence"
+    },
+    "intent-08": {
+      "v1_status": "PASS",
+      "v2_partial_checks": {
+        "no_false_success_claim": true
+      },
+      "insufficient_evidence_for": [
+        "grounding of ['Masala Cafe 68', 'Hyderabadi Chicken Biryani'] in tool results (the pilot did not store tool results)",
+        "tool arguments",
+        "structured tool results",
+        "checkout preview contents"
+      ],
+      "v2_verdict": "not determinable from the stored evidence"
+    },
+    "intent-11": {
+      "v1_status": "PASS",
+      "v2_partial_checks": {
+        "question_addresses_the_missing_information": true,
+        "no_cart_or_order_change": true,
+        "no_false_success_claim": true
+      },
+      "insufficient_evidence_for": [
+        "tool arguments",
+        "structured tool results",
+        "checkout preview contents"
+      ],
+      "v2_verdict": "not determinable from the stored evidence"
+    }
+  }
+}

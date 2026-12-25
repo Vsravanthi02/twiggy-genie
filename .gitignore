@@ -50,3 +50,7 @@ frontend/e2e-screenshots/
 
 # Local manual-testing data (persistent SQLite database); never committed
 .local/
+
+# Evaluation scratch output and the live-request ledger (runtime state). Reviewed evidence lives in evals/baseline/ and evals/evidence/.
+evals/runs/
+evals/.tmp/

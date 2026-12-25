@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.agent import confirmation_gate as gate
-from app.agent import constraints
+from app.agent import constraints, grounding
 from app.agent.conversation import Conversation
 from app.agent.llm_client import LlmFunctionCall
 from app.agent.tool_registry import Registry, ToolKind, ToolSpec
@@ -34,9 +34,10 @@ MCP_CALL_TIMEOUT = timedelta(seconds=30)
 MAX_RESULT_CHARS = 14000
 MAX_SEARCHES_PER_TURN = 3  # one targeted search plus at most two bounded alternatives
 MAX_MENUS_PER_TURN = 2
-EMPTY_SEARCH_NOTE = ("No restaurant matched these filters. If you try ONE alternative (for example a different dish name or a cuisine), keep the same diet, "
-                     "allergen, city and price limits; do not drop them. Then answer from the results you have: say what was searched, that nothing matched "
-                     "exactly, and offer real alternatives from tool results or ask whether to relax a non-safety preference.")
+EMPTY_SEARCH_NOTE = ("No restaurant matched these filters, and nothing here says WHY: never claim the cause (allergy, diet, budget, city); say \"no dishes matched your current "
+                     "filters\". If you try ONE alternative (a different dish name, or a cuisine from applied.available_cuisines in the SAME food family), keep the same diet, "
+                     "allergen, city and price limits; do not drop them. Then answer using only dishes and restaurants a tool returned: say what was searched, that nothing "
+                     "matched, offer verified alternatives, or ask whether to broaden the search. Never name a dish or restaurant no tool returned.")
 
 
 def error_payload(code: str, message: str, **details) -> dict:
@@ -421,6 +422,7 @@ class ToolExecutor:
             return
         turn.emit("tool_completed", call_id=call_id, name=name, ok=True, duration_ms=outcome.duration_ms, summary=summarize(name, outcome.payload))
         data = outcome.payload
+        grounding.collect_names(data, conv.seen_names)
         if spec.kind is ToolKind.CART_MUTATION:
             if gate.invalidate(conv, "CART_CHANGED"):
                 turn.emit("approval_invalidated", reason="CART_CHANGED")

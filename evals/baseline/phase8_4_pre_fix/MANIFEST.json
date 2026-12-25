@@ -1,0 +1,36 @@
+{
+  "purpose": "Complete pre-fix baseline of the Phase 8.3/8.4 live evaluation, preserved before any production change in Phase 8.5. Never overwritten by post-fix results.",
+  "agent_source": {
+    "git_head": "355add5",
+    "backend_app_tree_hash": "b7ea0e9d31f42ef062c29f63fc47a34fb85b2973",
+    "backend_app_uncommitted_changes_when_run": false,
+    "note": "the live runs used the committed HEAD agent; backend/app had no working-tree changes until Phase 8.5 started"
+  },
+  "model": "gemini-3.5-flash-lite (free tier)",
+  "evaluation_methodology": {
+    "official_run": "2.0 as run; re-scored offline under 2.2 (rescored files)",
+    "supplemental_run": "2.1 as run; re-scored under 2.2",
+    "pilot": "v1 (evals/baseline/pilot_v1_real.json, one level up)"
+  },
+  "headline": {
+    "official_as_run": "36/40 PASS (90%)",
+    "official_rescored_2_2": "36/40 PASS (different four)",
+    "supplemental_as_run": "7/8",
+    "supplemental_rescored": "8/8",
+    "mcp": "15/15",
+    "structural": "5/5",
+    "live_requests_used": 146,
+    "authorised": 220
+  },
+  "files_sha256_prefix": {
+    "mcp.json": "df4396ea7ce12b9d",
+    "real_v2.json": "6e419601efc66043",
+    "real_v2_rescored.json": "5dddc842966b1562",
+    "real_v2_supplemental.json": "dcd7b290aa83f490",
+    "real_v2_supplemental_rescored.json": "3307e6c874db9305",
+    "structural.json": "6cdfabe6c28549d2",
+    "real_v2.md": "fabc6d23e9573144",
+    "real_v2_supplemental.md": "2d0db95fe8d8bc2b"
+  },
+  "ledger_note": "the runtime ledger file is not part of the evidence; its totals are in \"headline\""
+}

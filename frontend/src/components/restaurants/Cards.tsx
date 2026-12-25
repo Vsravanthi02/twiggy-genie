@@ -150,6 +150,7 @@ export function SearchResults({ args }: { args: Record<string, unknown> }) {
     <section aria-label="Restaurant results" className="space-y-2.5">
       <p className="flex items-center gap-1.5 text-xs font-medium text-muted"><Store className="size-3.5" aria-hidden="true" />Showing {results.length} of {data.total} restaurants that fit these filters</p>
       <FilterChips args={args} />
+      {data.applied.dish_category && <p className="text-xs text-muted">“{String(args.dish)}” was understood as a food category: showing dishes from {data.applied.dish_category} restaurants.</p>}
       {matchedByNameOnly(args) && <p className="text-xs text-muted">These restaurants were matched by NAME. A restaurant's name does not tell you what it serves, so the dishes below are its top-rated dishes that fit your limits, not a match for a dish name.</p>}
       {results.map((r) => <RestaurantCard key={r.restaurant_id} r={r} />)}
     </section>

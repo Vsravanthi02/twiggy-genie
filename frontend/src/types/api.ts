@@ -118,7 +118,7 @@ export interface RestaurantSearchResponse {
   total: number
   limit: number
   offset: number
-  applied: { city: string; diet: string; request_diet: string | null; allergens: string[]; include_closed: boolean }
+  applied: { city: string; diet: string; request_diet: string | null; allergens: string[]; include_closed: boolean; dish_category?: string | null; available_cuisines?: string[] }
 }
 
 export interface MenuItem {
