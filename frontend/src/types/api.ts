@@ -191,13 +191,43 @@ export interface ChatStatus {
   model: string | null
 }
 
+export interface SavedToolCall {
+  name: string
+  status: 'ok' | 'error' | 'refused' | 'running'
+  arguments: Record<string, unknown>
+  duration_ms: number | null
+  summary: string | null
+  error_code: string | null
+  message: string | null
+  initiated_by: string | null
+}
+
 export interface ConversationView {
   conversation_id: string
+  title: string
+  updated_at: string | null
   approval_state: string
   pending: { approval_id: string; stage: 'initial' | 'challenge'; total: string; currency: string; expires_at: string; high_value: boolean } | null
   explicit_budget_inr: string | null
   session_allergens: string[]
-  messages: { role: 'user' | 'assistant'; text: string; turn_id: string; ts: string }[]
+  /** Set when an order preview that was open before a server restart has been invalidated. */
+  restore_notice: string | null
+  messages: { role: 'user' | 'assistant'; text: string; turn_id: string; ts: string; kind: 'message' | 'approval'; status: 'pending' | 'done' | 'failed' | 'interrupted'; tools: SavedToolCall[] | null }[]
+}
+
+export interface ConversationSummary {
+  conversation_id: string
+  title: string
+  created_at: string
+  updated_at: string
+  message_count: number
+}
+
+export interface ConversationList {
+  conversations: ConversationSummary[]
+  total: number
+  limit: number
+  offset: number
 }
 
 /** The backend's structured error body: {"detail": {"code", "message", "details"}} (or a plain string / FastAPI validation list). */

@@ -47,11 +47,27 @@ class PendingView(BaseModel):
     high_value: bool
 
 
+class ToolView(BaseModel):
+    """A display-safe record of one tool call in a saved turn (never provider metadata, tokens or approval/confirmation ids)."""
+
+    name: str
+    status: Literal["ok", "error", "refused", "running"]
+    arguments: dict = {}
+    duration_ms: int | None = None
+    summary: str | None = None
+    error_code: str | None = None
+    message: str | None = None
+    initiated_by: str | None = None
+
+
 class TranscriptMessage(BaseModel):
     role: Literal["user", "assistant"]
     text: str
     turn_id: str
     ts: str
+    kind: Literal["message", "approval"] = "message"
+    status: Literal["pending", "done", "failed", "interrupted"] = "done"
+    tools: list[ToolView] | None = None
 
 
 class ConversationView(BaseModel):
@@ -61,3 +77,22 @@ class ConversationView(BaseModel):
     explicit_budget_inr: str | None
     session_allergens: list[str]
     messages: list[TranscriptMessage]
+    title: str = "New conversation"
+    updated_at: str | None = None
+    # Set when a preview/approval that was open before a restart has been invalidated: shown to the user, and the old preview can no longer authorise anything.
+    restore_notice: str | None = None
+
+
+class ConversationSummary(BaseModel):
+    conversation_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    message_count: int
+
+
+class ConversationList(BaseModel):
+    conversations: list[ConversationSummary]
+    total: int
+    limit: int
+    offset: int

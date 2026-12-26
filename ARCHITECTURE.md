@@ -27,7 +27,7 @@ flowchart LR
 - **Simulator** (`backend/app/simulator`): advances order status over time.
 - **Frontend** (`frontend`): chat, visible tool calls, live cart panel.
 
-## Database schema (implemented: migrations 0001 + 0002, applied to Neon)
+## Database schema (implemented: migrations 0001 + 0002 applied to Neon; 0003 adds conversation tables, not yet applied to Neon)
 
 Eight application tables (plus Alembic's own `alembic_version` metadata table). Only `restaurants` and `dishes` hold data (the competition dataset); the other six application tables are empty. This section describes the schema; the behaviour built on it (authentication, commerce, checkout) is described in the sections after it. The MCP server, the agent and the frontend are NOT implemented yet.
 
@@ -109,6 +109,7 @@ erDiagram
 
 - `0001` created the original seven tables (applied before this phase and unmodified).
 - `0002` is the reconciliation described above. It uses Alembic batch operations (SQLite recreates tables; PostgreSQL gets plain `ALTER`). It refuses to run if `users` or `orders` already contain rows, because it adds mandatory columns without invented defaults. It does not touch restaurants or dishes.
+- `0003` (Phase 8.6) is purely additive: it creates `conversations` and `conversation_messages` and nothing else; its downgrade drops only those two tables. It needs no data conversion, so it is safe to apply to a database that already holds users, carts and orders.
 - Downgrade is supported; re-imposing NOT NULL on `password_hash` fails if passwordless eval users exist, and ACCEPTED orders are mapped to `placed`.
 ## Authentication and profiles (implemented in Phase 2; no schema change)
 
@@ -246,7 +247,7 @@ Responses are the services' own Pydantic models, so the REST and MCP shapes are 
 
 ## Genie agent (implemented in Phase 6; no schema change)
 
-Genie is the conversational layer: it turns a user's words into proposed tool calls, but **code, not the model, decides what actually runs, what the user sees about money, and when an order may be placed.** It lives in `backend/app/agent/` with a thin FastAPI route in `backend/app/api/chat.py`. It adds no table and no migration (conversations are in memory).
+Genie is the conversational layer: it turns a user's words into proposed tool calls, but **code, not the model, decides what actually runs, what the user sees about money, and when an order may be placed.** It lives in `backend/app/agent/` with a thin FastAPI route in `backend/app/api/chat.py`. Conversations are persisted by migration `0003` (see Persistent conversation history).
 
 ```mermaid
 flowchart LR
@@ -331,13 +332,29 @@ Created only by `record_preview` / `record_challenge` from real service results;
 - *Privacy:* conversation text and tool results (cart, order and delivery details) are sent to the Gemini API; the free tier's data-use terms need review before real users.
 - *Not done in this phase:* frontend, durable memory, per-user model limits, deployment, the full 40-intent evaluation (Phase 8), and any check of model-level injection resistance beyond the code layer.
 
+## Persistent conversation history (Phase 8.6; migration 0003)
+
+**Root cause fixed.** `ConversationStore` held each chat (provider-native model turns, transcript, pending approval, stated restrictions, replay logs) only in process memory, with a TTL and caps, while the browser kept just titles in `localStorage`; after a restart the titles survived and the chats did not.
+
+**Tables.** `conversations` (PK `c_…`, `user_id` FK ON DELETE CASCADE, title, `created_at`/`updated_at` with time zone, `turn_counter`, `explicit_budget`, `session_allergens` JSON, `request_diet`, `context` JSON of ids already shown, `last_state`; index `(user_id, updated_at)`) and `conversation_messages` (FK CASCADE, `seq`, role user|assistant, kind message|approval, text, `turn_id`, nullable `client_message_id`, status pending|done|failed|interrupted, display-safe `tool_trace` JSON). Unique `(conversation_id, seq)` and `(conversation_id, client_message_id)`; check constraints on enumerations. Identical on PostgreSQL and SQLite. Not stored: tokens, JWTs, API keys, confirmation ids, raw provider payloads or thought signatures.
+
+**Flow.** `ConversationRepo` (`agent/conversation_repo.py`) is the only code that reads or writes these tables; every query is scoped by `user_id`, and every transaction is short. `ConversationStore` is a cache in front of it: `get()` serves memory, else restores from the database for the owner only (another user's id is indistinguishable from a missing one). A turn (`GenieTurn`) does: persist the user message as `pending` and the extracted restrictions (before any tool can run; failure refuses the turn) -> run the model/tool loop exactly as before -> in a shielded, best-effort step save the assistant message, tool trace, restrictions and state and mark the user row `done`/`failed`. Gemini is never called inside a database transaction.
+
+**Restoring.** Memory eviction never deletes a saved chat. On restore, any row still `pending` becomes `interrupted`; restrictions and the `context` sets are rebuilt; the model context is rebuilt from the last `GENIE_MAX_HISTORY_MESSAGES` messages as plain text plus compact tool digests (no native history is persisted, because it can carry provider-internal metadata). The user-visible transcript is never shortened because the model context is bounded.
+
+**Approvals fail closed.** A restored chat in an approval state is set to `APPROVAL_INVALIDATED` with a `restore_notice`; no pending object exists, so no approval id from before the restart is accepted, and "yes" receives a fixed reply with no model call. The authoritative checks (ownership, expiry, cart version, single use, high-value second step) are untouched and remain in the commerce layer; the stored profile and live cart are re-read on every tool call and always win over anything remembered in a chat.
+
+**Replay.** The unique `client_message_id` row is the durable duplicate marker. Same id again: a `done`/`failed` turn is answered by replaying the saved reply (no model call, no tool call); a `pending`/`interrupted` turn returns `TURN_INTERRUPTED` and is never re-run. This avoids double execution but is not exactly-once: if the process dies after a tool committed and before the result was saved, the turn is reported as interrupted and the user verifies the cart/orders.
+
+**Retention and deletion.** Per-user cap (`GENIE_MAX_STORED_CONVERSATIONS_PER_USER`, default 100) prunes the oldest (the sidebar says so); `DELETE` removes one chat and its messages (never carts/orders). **Single worker:** the busy flag (HTTP 409), the short in-memory replay log and the model limiter are per process; durable state is in the database. **Verification:** automated tests (scripted model; in-process restarts) plus a manual check across real backend process restarts: 10 manual checks passed, account isolation was not manually verified (automated tests only). **Not covered:** chats from before this phase (memory only) are unrecoverable; migration 0003 has been run on SQLite and a disposable PostgreSQL database, not on Neon.
+
 ## Frontend (implemented in Phase 7; one small backend addition, no schema change)
 
 **Structure** (`frontend/src`): `api/` (typed fetch client, endpoint wrappers, SSE parser, chat stream), `types/` (backend response and event types), `context/` (auth, cart), `hooks/` (chat reducer and driver, conversation references, orders and polling), `components/` (common, chat, restaurants, orders, profile), `pages/`, `utils/` (money, validation, constants). Strict TypeScript; no `any`.
 
 **API integration.** The browser talks only to its own origin. In development Vite proxies `/api` to FastAPI, so no CORS rule exists or was added (a deployment with the API on another origin would need a narrowly scoped one, not built). Error bodies come in three shapes (`{detail:{code,message,details}}`, `{detail:"text"}`, FastAPI's validation list); one function normalises them into an `ApiError` with a code and per-field messages. A 401 on a request that carried a token ends the session; a 401 on login does not.
 
-**Auth state.** `AuthProvider` holds the token in memory and `sessionStorage` (documented XSS trade-off). Every login and logout changes a `sessionKey` that is used as the React `key` of everything below the auth boundary, so carts, chat state, polling timers and streams of the previous user are unmounted (streams aborted) rather than cleared field by field. Conversation references in `localStorage` are namespaced by user id and always re-validated against the server.
+**Auth state.** `AuthProvider` holds the token in memory and `sessionStorage` (documented XSS trade-off). Every login and logout changes a `sessionKey` that is used as the React `key` of everything below the auth boundary, so carts, chat state, polling timers and streams of the previous user are unmounted (streams aborted) rather than cleared field by field. The sidebar is loaded from the server per user; `localStorage` titles from before Phase 8.6 are only shown as "messages unavailable" and can be dismissed.
 
 **SSE flow.** `POST /api/chat` returns `text/event-stream`; `EventSource` cannot send an Authorization header, so the client uses `fetch` and reads the body with a streaming `TextDecoder` into a spec-following parser. Each frame is parsed and validated as a known event; the pure reducer `chatReducer` applies it. The reducer ignores events from another conversation and events already applied (`turn_id:seq`), so replays are harmless. A stream that ends without `done`, or a network drop, is reported as incomplete; the client then refreshes the cart and the conversation from the server (authoritative state) and offers "Check what happened". **No request is ever retried automatically**: a retried message could repeat a cart change or an order. The manual recovery re-sends the same `client_message_id`; the server replays the stored turn instead of executing it again (Phase 6 behaviour, covered by the backend streaming tests; the browser side, same id and no automatic retry, is covered by a Vitest whole-app test and a Playwright journey).
 
@@ -353,7 +370,7 @@ Created only by `record_preview` / `record_challenge` from real service results;
 
 **Responsive layout.** Desktop (>=1024 px): conversations | chat | cart. Below: conversations in a left drawer, the cart in a bottom sheet opened from a floating cart bar, both using one accessible `Dialog` (focus trap, Escape, focus return, scroll lock). The page itself never scrolls horizontally; long names wrap.
 
-**Error recovery.** Quota, busy and unavailable states come from error codes and `GET /api/chat/status`; each says plainly what still works (cart, checkout, tracking). A missing conversation (the server forgets them on restart) resets the view with an explanation and removes the stale reference.
+**Error recovery.** Quota, busy and unavailable states come from error codes and `GET /api/chat/status`; each says plainly what still works (cart, checkout, tracking). A conversation the server genuinely does not have (404) is removed with an explanation; a network error, timeout or HTTP 500 keeps every saved chat and offers a retry.
 
 **Testing strategy.** Pure logic (SSE parser, reducer, money, validation) is unit-tested exhaustively because it is cheap and is where silent bugs hide; components and whole-app flows run in jsdom against a fake `fetch` to test UI behaviour (duplicate clicks, disabled states, withdrawal); Playwright then runs the real browser against the **real** backend application with only the model scripted, asserting backend state (orders, carts) so a UI that merely *says* it succeeded cannot pass. A Vitest whole-app test found a real bug in the first version: an approval created in the same SSE chunk as a `cart_updated` event captured the previous cart version (React state lags a render) and was immediately withdrawn; the driver now tracks the newest version in a ref the moment the event arrives.
 

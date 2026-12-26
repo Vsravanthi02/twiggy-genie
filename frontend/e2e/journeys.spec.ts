@@ -248,7 +248,7 @@ test.describe('F. safety', () => {
       { say: 'Added a dosa.' },
     )
     await say(page, 'add lemon rice')
-    await expect(page.getByText(/peanut/i).first()).toBeVisible()
+    await expect(page.getByText('I could not add that dish because of your peanut allergy.')).toBeVisible() // wait for the whole turn (saving it takes a moment), not just the tool row
     expect((await cart(request, acct.token)).items).toHaveLength(0)
     await shot(page, '06-refused')
 

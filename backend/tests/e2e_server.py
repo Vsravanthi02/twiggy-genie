@@ -101,6 +101,13 @@ def build() -> tuple:
         steps = {k: (0.0 if k == frm else 1e9) for k in ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY")}
         return {"moved": process_tick(factory, step_seconds=steps)}
 
+    @router.post("/restart")
+    def restart() -> dict:
+        """Simulate a backend restart: forget every in-memory conversation and event log. The database (the real
+        source of truth) is untouched, exactly as after a real process restart."""
+        app.state.genie.store.drop_cache()
+        return {"cache": "dropped"}
+
     @router.get("/pending")
     def pending() -> dict:
         return {"unused_steps": len(fake.script), "model_requests": len(fake.requests)}

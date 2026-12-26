@@ -137,6 +137,11 @@ def render_step_limit(search_log: list[dict], fallback: str) -> str:
     return head + f" The last search that found matches returned:\n{rows}\nThese are real results, not necessarily an exact match for your request. Nothing has been placed."
 
 
+def render_restart_approval() -> str:
+    return ("That order preview is no longer valid: this chat was reopened after a restart, and an old preview can never be approved. Nothing has been placed. "
+            "Say \"checkout\" and I'll prepare a fresh preview for you to approve.")
+
+
 def render_uncertain() -> str:
     return ("I couldn't confirm whether your order was placed (the connection failed at a bad moment). I have NOT tried again, to avoid ordering "
             "twice. Please ask me to check your recent orders before doing anything else.")

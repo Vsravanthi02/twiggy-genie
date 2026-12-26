@@ -10,6 +10,7 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import sessionmaker
 
+from app.agent.conversation_repo import ConversationRepo
 from app.agent.conversation import ConversationStore
 from app.agent.errors import GenieUnavailable
 from app.agent.llm_client import GeminiLlmClient, GovernedLlm, LlmClient
@@ -47,11 +48,14 @@ class GenieRuntime:
         self._sleep = sleep
         self._tasks: set[asyncio.Task] = set()
         self.store: ConversationStore | None = None
+        self.repo: ConversationRepo | None = None
         self.limiter: LlmRateLimiter | None = limiter
         if settings is not None:
             configure_logging(settings.log_level)
+            self.repo = ConversationRepo(session_factory)
             self.store = ConversationStore(ttl_seconds=settings.conversation_ttl_minutes * 60, max_total=settings.max_conversations,
-                                           max_per_user=settings.max_conversations_per_user)
+                                           max_per_user=settings.max_conversations_per_user, repo=self.repo, stored_cap=settings.max_stored_conversations_per_user,
+                                           restore_messages=settings.max_history_messages * 2)
             self.limiter = limiter or LlmRateLimiter(
                 requests_per_minute=settings.requests_per_minute, daily_budget=settings.daily_request_budget,
                 input_tokens_per_minute=settings.input_tokens_per_minute, max_wait_seconds=settings.max_queue_wait_seconds)

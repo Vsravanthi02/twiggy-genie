@@ -33,6 +33,7 @@ function install() {
     if (url.endsWith('/api/cart') && method === 'GET') return json(backend.cart ? backend.cart() : { ...cartOf(1), items: [], item_count: 0, total: '0.00', restaurant: null })
     if (url.includes('/api/cart/items/') && method === 'PATCH') return json(cartOf(5, '686.00'))
     if (url.endsWith('/api/chat/status')) return json(backend.status ?? { available: true, reason: null, model: 'test-model' })
+    if (url.endsWith('/api/chat/conversations') || url.includes('/api/chat/conversations?')) return json({ conversations: [], total: 0, limit: 50, offset: 0 })
     if (url.includes('/api/chat/conversations/')) return json({ detail: { code: 'CONVERSATION_NOT_FOUND', message: 'gone', details: {} } }, 404)
     if (url.endsWith('/api/chat') && method === 'POST') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
@@ -200,14 +201,7 @@ describe('chat', () => {
     expect(backend.chatBodies).toHaveLength(2)
     expect(backend.chatBodies[1]?.client_message_id).toBe(backend.chatBodies[0]?.client_message_id)
   })
-  it('a missing conversation is handled with a clear message and the stale reference is removed', async () => {
-    localStorage.setItem('tg.conversations.1', JSON.stringify([{ id: 'gone', title: 'Old chat', updatedAt: 1 }]))
-    await signIn()
-    await userEvent.click(screen.getAllByRole('button', { name: 'Old chat' })[0] as HTMLElement)
-    expect(await screen.findByText(/no longer available/i)).toBeInTheDocument()
-    expect(JSON.parse(localStorage.getItem('tg.conversations.1') ?? '[]')).toEqual([])
-  })
-  it('keeps conversation references per user', async () => {
+  it('does not show another account\'s leftover browser entries', async () => {
     localStorage.setItem('tg.conversations.2', JSON.stringify([{ id: 'other', title: 'Someone elses chat', updatedAt: 1 }]))
     await signIn()
     expect(screen.queryByText('Someone elses chat')).toBeNull()

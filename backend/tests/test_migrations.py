@@ -14,7 +14,7 @@ from tests.conftest import alembic_config, make_test_engine, migrate
 
 ALL_TABLES = {
     "users", "restaurants", "dishes", "carts", "cart_items", "orders", "order_items", "order_confirmations",
-}
+}  # the original eight application tables; 0003 adds "conversations" and "conversation_messages" (see test_genie_persistence.py)
 
 
 def columns(engine, table):
@@ -30,7 +30,7 @@ def test_fresh_database_migrates_to_head(db_url):
     engine = make_test_engine(db_url)
     assert ALL_TABLES <= set(inspect(engine).get_table_names())
     with engine.connect() as conn:
-        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0002"
+        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0003"  # head (0003 adds the conversation tables)
 
 
 def test_0002_schema_details(engine):

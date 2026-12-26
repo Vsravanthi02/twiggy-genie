@@ -148,27 +148,39 @@ def test_concurrent_turns_from_different_users_do_not_mix(mcp_server, genie, ali
 
 
 # ============================================================================================ lifecycle limits
-def test_conversations_expire_after_their_time_to_live(mcp_server, genie, alice):
+def test_an_idle_conversation_leaves_the_cache_after_its_time_to_live_but_is_restored_from_saved_history(mcp_server, genie, alice):
+    # Phase 8.6: the TTL only bounds the in-memory cache. The conversation is saved, so its owner can still reopen and continue it.
     a = client(mcp_server, alice)
     genie.push(Say("hi"))
     cid = a.send("hello").conversation_id
     conv_of(mcp_server, cid).last_used -= 3 * 3600
+    mcp_server.app.state.genie.store.sweep()
+    assert cid not in mcp_server.app.state.genie.store._items  # evicted from memory ...
+    genie.push(Say("I am still here."))
     r = a.send("still there?", conversation_id=cid)
-    assert r.status_code == 404 and a.get(f"/api/chat/conversations/{cid}").status_code == 404
+    assert r.status_code == 200 and "still here" in r.text and a.get(f"/api/chat/conversations/{cid}").status_code == 200  # ... and restored on demand
 
 
-def test_per_user_and_global_conversation_caps(mcp_server, genie, alice, bob):
+def test_cache_caps_evict_from_memory_only_and_the_stored_cap_is_the_retention_limit(mcp_server, genie, alice, bob):
+    # Phase 8.6: the per-user and global caps now bound the in-memory CACHE; an evicted conversation is saved and restores on its next use.
     store = mcp_server.app.state.genie.store
     store.max_per_user, store.max_total = 2, 3
     a, b = client(mcp_server, alice), client(mcp_server, bob)
-    genie.push(*[Say("ok")] * 6)
-    ids = [a.send("hi").conversation_id for _ in range(3)]  # the third evicts alice's own oldest idle conversation
-    assert a.send("again", conversation_id=ids[0]).status_code == 404
-    assert a.send("again", conversation_id=ids[2]).status_code == 200
-    b.send("hello")  # global total is now 3 (alice 2, bob 1)
-    r = b.send("one more", conversation_id=None)  # bob's second conversation would exceed the global cap
-    assert r.status_code == 429 and r.body["detail"]["code"] == "TOO_MANY_CONVERSATIONS"
-    assert a.send("alice unaffected", conversation_id=ids[1]).status_code == 200
+    genie.push(*[Say("ok")] * 12)
+    ids = [a.send("hi").conversation_id for _ in range(3)]  # the third evicts alice's own oldest idle conversation from the cache
+    assert ids[0] not in store._items
+    assert a.send("again", conversation_id=ids[0]).status_code == 200  # ... but it is restored, not lost
+    b.send("hello")
+    assert b.send("one more", conversation_id=None).status_code == 200  # the global cap evicts another idle conversation from the cache instead of refusing
+    assert len(store) <= 3
+    # retention: only the newest N saved conversations per user are kept
+    store.stored_cap = 2
+    store.max_per_user, store.max_total = 50, 500
+    newest = [a.send("hi").conversation_id for _ in range(3)]
+    listed = httpx.get(f"{mcp_server.base}/api/chat/conversations", headers=a.headers).json()
+    assert listed["total"] == 2 and [c["conversation_id"] for c in listed["conversations"]] == newest[::-1][:2]
+    assert a.get(f"/api/chat/conversations/{ids[1]}").status_code == 404  # an older one fell off the retention limit
+    assert b.get(f"/api/chat/conversations/{newest[0]}").status_code == 404
 
 
 def test_deleting_a_conversation_forgets_it_and_its_pending_approval_but_not_the_cart(mcp_server, genie, alice, dish, shop_engine):

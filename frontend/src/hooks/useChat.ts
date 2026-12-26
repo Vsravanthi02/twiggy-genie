@@ -16,8 +16,7 @@ import { useCart } from '../context/CartContext'
 import type { ChatStatus, ConversationView } from '../types/api'
 import type { ChatEvent } from '../types/events'
 import { MAX_MESSAGE_CHARS } from '../utils/constants'
-import { chatReducer, initialChatState, type ChatItem } from './chatState'
-import { shortTitle, useConversationRefs } from './useConversationRefs'
+import { chatReducer, initialChatState, toolOrigin, type ChatItem, type ToolCall } from './chatState'
 
 /** The exact phrase the backend answers deterministically with an order preview (no model call). */
 export const CHECKOUT_MESSAGE = 'Checkout please.'
@@ -32,28 +31,50 @@ let noticeCounter = 0
 const noticeId = (): string => `notice-${Date.now()}-${noticeCounter++}`
 
 export function conversationToItems(view: ConversationView): ChatItem[] {
-  const items: ChatItem[] = view.messages.map((m, i): ChatItem =>
-    m.role === 'user'
-      ? { kind: 'user', id: `u-${view.conversation_id}-${i}`, text: m.text }
-      : { kind: 'assistant', id: `a-${view.conversation_id}-${i}`, turnId: m.turn_id, text: m.text, streaming: false })
+  const items: ChatItem[] = []
+  view.messages.forEach((m, i) => {
+    const key = `${view.conversation_id}-${i}`
+    if (m.role === 'user') {
+      items.push({ kind: 'user', id: `u-${key}`, text: m.text })
+      if (m.status === 'interrupted') {
+        items.push({ kind: 'notice', id: `i-${key}`, level: 'warning', code: 'TURN_INTERRUPTED',
+          text: 'That request was interrupted when the server restarted, and it was not repeated. Check your cart and orders for what actually happened, then ask again if you still want it.' })
+      }
+      return
+    }
+    if (m.tools && m.tools.length) {
+      items.push({
+        kind: 'tools', id: `t-${key}`, turnId: m.turn_id,
+        calls: m.tools.map((t, n): ToolCall => ({
+          id: `${key}-${n}`, name: t.name, args: t.arguments, status: t.status, origin: toolOrigin(t.name, t.initiated_by ?? undefined), durationMs: t.duration_ms ?? undefined,
+          summary: t.summary ?? undefined, error: t.error_code ? { code: t.error_code, message: t.message ?? t.error_code } : undefined,
+        })),
+      })
+    }
+    if (m.text) items.push({ kind: 'assistant', id: `a-${key}`, turnId: m.turn_id, text: m.text, streaming: false })
+  })
+  // Old order previews appear above ONLY as text: no approval button is ever rebuilt from history. A live approval card exists only if the server still
+  // holds that approval (same process, not restarted); after a restart the server says the preview is no longer valid.
   if (view.pending) {
     items.push({
       kind: 'approval', id: `ap-${view.pending.approval_id}`, turnId: 'restored', stage: view.pending.stage, approvalId: view.pending.approval_id,
       total: view.pending.total, currency: view.pending.currency, expiresAt: view.pending.expires_at, status: 'active', cartVersion: null,
     })
   }
+  if (view.restore_notice) items.push({ kind: 'notice', id: `rn-${view.conversation_id}`, level: 'warning', text: view.restore_notice, code: 'APPROVAL_INVALIDATED' })
   return items
 }
 
-export function useChat(options: { userId: number; onOrderPlaced: () => void }) {
-  const { userId, onOrderPlaced } = options
+export function useChat(options: { userId: number; onOrderPlaced: () => void; onConversationsChanged?: () => void; onConversationGone?: (id: string) => void }) {
+  const { onOrderPlaced } = options
   const cart = useCart()
   const [state, dispatch] = useReducer(chatReducer, initialChatState)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<ChatStatus | null>(null)
   const [degraded, setDegraded] = useState<Degraded>(null)
   const [canRecover, setCanRecover] = useState(false)
-  const conversations = useConversationRefs(userId)
+  const changedRef = useRef(options.onConversationsChanged)
+  const goneRef = useRef(options.onConversationGone)
 
   const stateRef = useRef(state)
   // The newest cart version we know of, updated the instant a cart_updated event arrives (React state lags by a render).
@@ -62,7 +83,6 @@ export function useChat(options: { userId: number; onOrderPlaced: () => void }) 
   const abortRef = useRef<AbortController | null>(null)
   const streamNo = useRef(0)
   const lastRun = useRef<{ body: ChatRequestBody; turnId: string | null; complete: boolean } | null>(null)
-  const pendingTitle = useRef<string | null>(null)
   const onOrderPlacedRef = useRef(onOrderPlaced)
   useEffect(() => {
     stateRef.current = state
@@ -70,6 +90,8 @@ export function useChat(options: { userId: number; onOrderPlaced: () => void }) 
     const known = cart.cart?.version ?? null
     if (known !== null) cartVersionRef.current = Math.max(cartVersionRef.current ?? known, known)
     onOrderPlacedRef.current = onOrderPlaced
+    changedRef.current = options.onConversationsChanged
+    goneRef.current = options.onConversationGone
   })
 
   const refreshStatus = useCallback(async () => {
@@ -112,9 +134,7 @@ export function useChat(options: { userId: number; onOrderPlaced: () => void }) 
     if (lastRun.current) lastRun.current.turnId = event.turn_id
     if (event.type === 'cart_updated' && event.data.cart.version !== null) cartVersionRef.current = Math.max(cartVersionRef.current ?? -1, event.data.cart.version)
     dispatch({ type: 'event', event, cartVersion: cartVersionRef.current })
-    if (event.type === 'conversation_started' || (event.type === 'assistant_delta' && !stateRef.current.conversationId)) {
-      conversations.upsert({ id: event.conversation_id, title: pendingTitle.current ?? undefined })
-    }
+    if (event.type === 'done') changedRef.current?.() // the server saved this turn: refresh the sidebar (new chat, new title, new activity time)
     if (event.type === 'cart_updated') cartRef.current.applyServerCart(event.data.cart)
     if (event.type === 'order_placed') {
       cartRef.current.refresh().catch(() => undefined)
@@ -129,7 +149,7 @@ export function useChat(options: { userId: number; onOrderPlaced: () => void }) 
     } else if (event.type === 'assistant_delta' || event.type === 'usage') {
       setDegraded((d) => (d === 'busy' ? null : d))
     }
-  }, [conversations, refreshStatus])
+  }, [refreshStatus])
 
   const reconcile = useCallback(async (approvalId?: string) => {
     await cartRef.current.refresh()
@@ -153,9 +173,9 @@ export function useChat(options: { userId: number; onOrderPlaced: () => void }) 
     switch (error.code) {
       case 'CONVERSATION_NOT_FOUND': {
         const id = body.conversation_id
-        if (id) conversations.remove(id)
+        if (id) goneRef.current?.(id)
         dispatch({ type: 'reset' })
-        return notice('warning', 'That conversation is no longer available (Genie keeps conversations in server memory only, so a server restart clears them). Your cart and orders are safe. Start a new chat to continue.', error.code)
+        return notice('warning', 'That conversation no longer exists (it may have been deleted). Your cart and orders are safe. Start a new chat to continue.', error.code)
       }
       case 'CONVERSATION_BUSY':
         return notice('warning', 'Genie is still working on your previous message. Please wait a moment.', error.code)
@@ -170,7 +190,7 @@ export function useChat(options: { userId: number; onOrderPlaced: () => void }) 
       default:
         return notice('error', error.message, error.code)
     }
-  }, [conversations, notice, refreshStatus])
+  }, [notice, refreshStatus])
 
   const run = useCallback(async (body: ChatRequestBody) => {
     const mine = ++streamNo.current
@@ -213,7 +233,6 @@ export function useChat(options: { userId: number; onOrderPlaced: () => void }) 
     const message = text.trim()
     if (!message || message.length > MAX_MESSAGE_CHARS || busy) return { sent: false, done: null }
     const body: ChatRequestBody = { conversation_id: stateRef.current.conversationId, message, client_message_id: newClientMessageId() }
-    if (!body.conversation_id) pendingTitle.current = shortTitle(message)
     dispatch({ type: 'user_sent', id: `u-${body.client_message_id}`, text: message })
     return { sent: true, done: run(body) }
   }, [busy, run])
@@ -272,7 +291,6 @@ export function useChat(options: { userId: number; onOrderPlaced: () => void }) 
     abortRef.current = null
     setBusy(false)
     setCanRecover(false)
-    pendingTitle.current = null
     checkoutLock.current = false
     setCheckoutState('idle')
     dispatch({ type: 'reset' })
@@ -287,25 +305,30 @@ export function useChat(options: { userId: number; onOrderPlaced: () => void }) 
     try {
       const view = await chatApi.conversation(id)
       dispatch({ type: 'loaded', conversationId: view.conversation_id, items: conversationToItems(view) })
-      conversations.upsert({ id })
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
-        conversations.remove(id)
-        dispatch({ type: 'reset' })
-        notice('warning', 'That conversation is no longer available. The server keeps conversations in memory only.')
-      } else notice('error', 'Could not open that conversation.')
+        goneRef.current?.(id) // the server says it does not exist (deleted): the only case in which an entry is removed
+        notice('warning', 'That conversation no longer exists. It may have been deleted.')
+      } else if (error instanceof ApiError && error.status === 401) {
+        // the session ended: the global handler takes the user to sign-in; the saved chat is untouched
+      } else if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
+        notice('error', 'Could not reach the server, so this chat could not be opened. It is still saved: check your connection and try again.')
+      } else notice('error', 'The server had a problem opening that chat. It is still saved: please try again in a moment.')
     }
-  }, [conversations, notice])
+  }, [notice])
 
   const deleteConversation = useCallback(async (id: string) => {
     try {
       await chatApi.remove(id)
-    } catch {
-      /* already gone is fine */
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {  // already gone is fine; anything else means it was NOT deleted
+        notice('error', 'The chat could not be deleted right now. Nothing was removed; please try again.')
+        return
+      }
     }
-    conversations.remove(id)
+    goneRef.current?.(id)
     if (stateRef.current.conversationId === id) newConversation()
-  }, [conversations, newConversation])
+  }, [newConversation, notice])
 
-  return { state, busy, status, degraded, canRecover, conversations: conversations.refs, send, checkoutState, requestCheckout, decide, stop, recover, newConversation, openConversation, deleteConversation, refreshStatus }
+  return { state, busy, status, degraded, canRecover, send, checkoutState, requestCheckout, decide, stop, recover, newConversation, openConversation, deleteConversation, refreshStatus }
 }

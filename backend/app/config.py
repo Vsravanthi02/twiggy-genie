@@ -247,6 +247,7 @@ class GenieSettings:
     conversation_ttl_minutes: int
     max_conversations: int
     max_conversations_per_user: int
+    max_stored_conversations_per_user: int
     max_queue_wait_seconds: int
     log_level: str
 
@@ -277,6 +278,7 @@ def get_genie_settings() -> GenieSettings:
         conversation_ttl_minutes=_bounded_int("GENIE_CONVERSATION_TTL_MINUTES", 60, 1, 1440),
         max_conversations=_bounded_int("GENIE_MAX_CONVERSATIONS", 500, 1, 100000),
         max_conversations_per_user=_bounded_int("GENIE_MAX_CONVERSATIONS_PER_USER", 5, 1, 100),
+        max_stored_conversations_per_user=_bounded_int("GENIE_MAX_STORED_CONVERSATIONS_PER_USER", 100, 1, 1000),
         max_queue_wait_seconds=_bounded_int("GENIE_MAX_QUEUE_WAIT_SECONDS", 45, 1, 120),
         log_level=level,
     )

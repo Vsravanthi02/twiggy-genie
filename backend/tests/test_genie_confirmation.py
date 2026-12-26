@@ -432,14 +432,19 @@ def test_a_lost_response_after_the_order_was_placed_is_reconciled_from_the_datab
     assert r2.of("order_placed") and "Your order is placed" in r2.text  # reconciled from authoritative state, not guessed
 
 
-def test_pending_approvals_fail_closed_when_the_process_forgets_its_conversations(mcp_server, chat, genie, user, dish, shop_engine, place_calls):
+def test_pending_approvals_fail_closed_when_the_process_restarts_but_the_conversation_is_restored(mcp_server, chat, genie, user, dish, shop_engine, place_calls):
     r1 = stage(mcp_server, genie, chat, user, dish)
-    mcp_server.app.state.genie.store._items.clear()  # what a restart does
-    r2 = approve(chat, r1)
-    assert r2.status_code == 404 and orders(shop_engine, user) == 0 and place_calls == []
+    mcp_server.app.state.genie.store.drop_cache()  # what a restart does to memory; the saved conversation stays
+    r2 = approve(chat, r1)  # a plain "yes" in the reopened chat: the old preview is gone, so nothing can be placed and the model is not even asked
+    assert r2.status_code == 200 and orders(shop_engine, user) == 0 and place_calls == [] and "no longer valid" in r2.text and r2.done["approval_state"] == "APPROVAL_INVALIDATED"
+    old = chat.send("", conversation_id=r1.conversation_id, approval={"approval_id": r1.approval_id, "decision": "approve"})  # and the old button's id is refused too
+    assert not old.of("order_placed") and orders(shop_engine, user) == 0 and place_calls == []
+    r3 = chat.send("checkout", conversation_id=r1.conversation_id)  # a FRESH preview, then a fresh explicit approval, is the only way forward
+    assert r3.of("confirmation_required") and r3.approval_id != r1.approval_id
+    assert chat.send("", conversation_id=r1.conversation_id, approval={"approval_id": r3.approval_id, "decision": "approve"}).of("order_placed")
     genie.push(Say("There is nothing pending."))
-    r3 = chat.send("yes")  # a fresh conversation has no approval either
-    assert orders(shop_engine, user) == 0 and place_calls == [] and r3.done["approval_state"] == "SHOPPING"
+    r4 = chat.send("yes")  # a brand-new conversation has no approval either
+    assert orders(shop_engine, user) == 1 and r4.done["approval_state"] == "SHOPPING"
 
 
 # ============================================================================================ structured (button) approvals

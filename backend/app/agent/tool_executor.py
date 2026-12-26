@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.agent import confirmation_gate as gate
-from app.agent import constraints, grounding
+from app.agent import constraints, conversation_repo, grounding
 from app.agent.conversation import Conversation
 from app.agent.llm_client import LlmFunctionCall
 from app.agent.tool_registry import Registry, ToolKind, ToolSpec
@@ -124,6 +124,7 @@ class TurnState:
     searches: int = 0
     menus: int = 0
     search_log: list[dict] = field(default_factory=list)  # what the searches really returned (used for an honest wrap-up)
+    digests: dict[str, str] = field(default_factory=dict)  # call id -> short text digest of the result, saved so a restored chat keeps the ids it needs
     stop_reason: str | None = None
     metrics: dict = field(default_factory=lambda: {"tools": [], "confirmation_gate_rejections": 0})
 
@@ -420,8 +421,9 @@ class ToolExecutor:
         if not outcome.ok:
             turn.emit("tool_error", call_id=call_id, name=name, error=outcome.payload, executed=True, uncertain=outcome.uncertain)
             return
-        turn.emit("tool_completed", call_id=call_id, name=name, ok=True, duration_ms=outcome.duration_ms, summary=summarize(name, outcome.payload))
         data = outcome.payload
+        turn.digests[call_id] = conversation_repo.digest(name, data)  # before the event, so the saved trace can carry it
+        turn.emit("tool_completed", call_id=call_id, name=name, ok=True, duration_ms=outcome.duration_ms, summary=summarize(name, outcome.payload))
         grounding.collect_names(data, conv.seen_names)
         if spec.kind is ToolKind.CART_MUTATION:
             if gate.invalidate(conv, "CART_CHANGED"):

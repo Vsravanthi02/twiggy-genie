@@ -1,6 +1,6 @@
 /** Thin, typed wrappers over the backend routes (paths verified against backend/app/api/*). */
 import type {
-  CancelOrderResponse, CartView, ChatStatus, ConversationView, MenuResponse, OrderListResponse, OrderView, ProfileUpdateBody, RegisterBody,
+  CancelOrderResponse, CartView, ChatStatus, ConversationList, ConversationView, MenuResponse, OrderListResponse, OrderView, ProfileUpdateBody, RegisterBody,
   RestaurantSearchResponse, TokenResponse, UserProfile,
 } from '../types/api'
 import { request } from './client'
@@ -35,6 +35,7 @@ export const restaurantsApi = {
 
 export const chatApi = {
   status: (signal?: AbortSignal) => request<ChatStatus>('/api/chat/status', { signal }),
+  list: (limit = 50, signal?: AbortSignal) => request<ConversationList>('/api/chat/conversations', { query: { limit }, signal }),
   conversation: (id: string, signal?: AbortSignal) => request<ConversationView>(`/api/chat/conversations/${encodeURIComponent(id)}`, { signal }),
   remove: (id: string) => request<void>(`/api/chat/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }

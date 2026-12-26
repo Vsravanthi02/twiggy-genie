@@ -14,6 +14,8 @@ import asyncio
 import json
 import logging
 import time
+
+import anyio.to_thread
 from datetime import datetime, timezone
 
 from app.agent import confirmation_gate as gate
@@ -50,6 +52,7 @@ class GenieTurn:
         self.status = "completed"
         self.final_text: str | None = None
         self._turn_contents: list = []
+        self.trace: list[dict] = []  # display-safe record of this turn's tool calls, saved with the assistant message
 
     # ------------------------------------------------------------------------------------------------ events
     def emit(self, type_: str, **data) -> None:
@@ -59,6 +62,22 @@ class GenieTurn:
         if self._token in text:  # defence in depth: the bearer token must never leave through an event
             event = json.loads(text.replace(self._token, "[redacted]"))
         self.sink.put(event)
+        self._track(type_, data)
+
+    def _track(self, type_: str, data: dict) -> None:
+        if type_ == "tool_started":
+            self.trace.append({"call_id": data["call_id"], "name": data["name"], "arguments": data.get("arguments", {}), "status": "running", "initiated_by": data.get("initiated_by")})
+        elif type_ == "tool_completed":
+            for t in self.trace:
+                if t["call_id"] == data["call_id"]:
+                    t.update(status="ok", duration_ms=data.get("duration_ms"), summary=data.get("summary"), digest=self.turn.digests.get(data["call_id"], ""))
+        elif type_ == "tool_error":
+            code = data["error"]["code"]
+            hit = next((t for t in self.trace if t["call_id"] == data.get("call_id")), None) if data.get("call_id") else None
+            if hit is None:
+                hit = {"call_id": data.get("call_id") or f"refused-{len(self.trace)}", "name": data["name"], "arguments": {}}
+                self.trace.append(hit)
+            hit.update(status="error" if data.get("executed") else "refused", error_code=code, message=data["error"].get("message"))
 
     def _say(self, text: str) -> None:
         self.final_text = text
@@ -71,6 +90,10 @@ class GenieTurn:
         try:
             if self.is_new:
                 self.emit("conversation_started", model=rt.model_name())
+            self._record_constraints(self.message)  # before anything runs, so the restriction is saved with the turn
+            await self._persist_begin()
+            self._begun = True
+            await self._rebuild_context()
             async with asyncio.timeout(rt.settings.turn_timeout_seconds):
                 await self._run()
         except TimeoutError:
@@ -93,9 +116,70 @@ class GenieTurn:
             self.emit("done", status=self.status, approval_state=conv.state.value, final_text=self.final_text,
                       pending=None if pending is None else {"approval_id": pending.approval_id, "stage": pending.stage, "total": str(pending.total),
                                                               "expires_at": pending.expires_at.isoformat()})
+            await self._persist_end()
+            conv.restore_notice = None
             conv.busy = False
             self.entry.status = "done"
             self.sink.close()
+
+    # ------------------------------------------------------------------------------------------------ durable history
+    def _restrictions(self) -> dict:
+        c = self.conv
+        return {"explicit_budget": c.explicit_budget, "session_allergens": c.session_allergens, "request_diet": c.request_diet}
+
+    def _context(self) -> dict:
+        c = self.conv
+        return {"seen_names": c.seen_names, "known_restaurant_ids": c.known_restaurant_ids, "known_order_ids": c.known_order_ids}
+
+    async def _persist_begin(self) -> None:
+        """Save the user's message (as pending) and the restrictions stated so far BEFORE any tool runs. If this fails the turn is refused: nothing has happened yet."""
+        repo = self.rt.repo
+        if repo is None:
+            return
+        kind = "approval" if self.approval is not None else "message"
+        text = self.message if kind == "message" else ("Approved the order preview." if self.approval["decision"] == "approve" else "Declined the order preview.")
+        await anyio.to_thread.run_sync(lambda: repo.begin_turn(self.conv.id, turn_number=self.turn.number, turn_id=self.turn.id, client_message_id=self.client_message_id, text=text, kind=kind,
+                                                                restrictions=self._restrictions(), context=self._context()))
+
+    async def _persist_end(self) -> None:
+        """Save the reply, the tool trace and the final state. Best effort: a failure is logged and never changes what the user was told or what was done."""
+        repo = self.rt.repo
+        if repo is None or not getattr(self, "_begun", False):
+            return
+        trace = [{k: v for k, v in t.items() if k != "call_id"} for t in self.trace][-12:]
+        for t in trace:
+            if len(json.dumps(t.get("arguments", {}), default=str)) > 1500:
+                t["arguments"] = {"_truncated": True}
+        text = self.final_text or ("" if self.status == "completed" else f"[That request could not be completed: {self.status}]")
+        status = "done" if self.status == "completed" else "failed"
+        try:
+            await asyncio.shield(anyio.to_thread.run_sync(lambda: repo.finish_turn(
+                self.conv.id, turn_number=self.turn.number, turn_id=self.turn.id, status=status, text=text, tool_trace=trace, last_state=self.conv.state.value,
+                restrictions=self._restrictions(), context=self._context())))
+        except BaseException as exc:  # noqa: BLE001
+            logger.error("could not save turn conv=%s turn=%s error=%s", self.conv.id[:8], self.turn.id, type(exc).__name__)
+
+    async def _rebuild_context(self) -> None:
+        """After a restart the model's context is rebuilt, BOUNDED, from the saved plain text plus short tool digests (so "add the first one" still resolves).
+        Provider-native messages are not stored, tool calls are NOT replayed, and an approval is never revived."""
+        conv = self.conv
+        rows, conv.restored_rows = conv.restored_rows, None
+        if not rows:
+            return
+        llm = self.rt.llm()
+        by_turn: dict[str, dict] = {}
+        for r in rows:
+            by_turn.setdefault(r.turn_id, {})[r.role] = r
+        turns = []
+        for tid in sorted(by_turn, key=lambda t: min(m.seq for m in by_turn[t].values())):
+            u, a = by_turn[tid].get("user"), by_turn[tid].get("assistant")
+            if u is None or a is None or a.status not in ("done", "failed"):
+                continue
+            notes = [t.get("digest") for t in (a.tool_trace or []) if t.get("digest")]
+            reply = a.text + (f"\n[Reference, results the tools returned earlier: {' | '.join(notes)[:1800]}]" if notes else "")
+            turns.append([llm.user_content(u.text), llm.model_text_content(reply)])
+        keep = max(1, self.rt.settings.max_history_messages // 2)
+        conv.turns = turns[-keep:]
 
     def _fail(self, code: str, message: str, **details) -> None:
         self.status = "failed"
@@ -127,8 +211,11 @@ class GenieTurn:
     async def _run(self) -> None:
         conv, turn = self.conv, self.turn
         text = self.message
-        self._record_constraints(text)
         now = datetime.now(timezone.utc)
+        if conv.restore_notice and conv.pending is None and self.approval is None and gate.classify_reply(text) is gate.Reply.APPROVE:
+            # A "yes" in a chat reopened after a restart: the preview it answers is gone. Say so; the model is not asked and nothing can be placed.
+            await self._finish_deterministic(text, prompts.render_restart_approval())
+            return
         if self.approval is not None:
             decision = gate.decide_structured(conv, self.approval["approval_id"], self.approval["decision"], turn.number, now)
         else:

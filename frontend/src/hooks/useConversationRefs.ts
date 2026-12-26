@@ -1,62 +1,33 @@
 /**
- * The backend has no "list my conversations" endpoint and keeps conversations in process memory only, so the sidebar keeps lightweight,
- * USER-SCOPED references (id and a short title) in localStorage and always fetches the real content from the server. A reference whose
- * conversation the server no longer has is dropped; nothing here claims history is durable.
+ * LEGACY. Before conversations were saved on the server (Phase 8.6) the sidebar kept lightweight, user-scoped references (id and title) in this browser's
+ * localStorage while the messages lived only in server memory. Those messages are gone; the titles may still be here. They are read ONLY to show a
+ * "messages unavailable" entry the user can dismiss; nothing new is written to localStorage, and the server's list is the source of truth.
  */
-import { useCallback, useState } from 'react'
-
 export interface ConversationRef {
   id: string
   title: string
   updatedAt: number
 }
 
-const MAX_REFS = 20
 const keyFor = (userId: number): string => `tg.conversations.${userId}`
 
-function load(userId: number): ConversationRef[] {
+export function loadLegacyRefs(userId: number): ConversationRef[] {
   try {
     const raw = localStorage.getItem(keyFor(userId))
     const parsed: unknown = raw ? JSON.parse(raw) : []
     if (!Array.isArray(parsed)) return []
-    return parsed.filter((r): r is ConversationRef => typeof r?.id === 'string' && typeof r?.title === 'string' && typeof r?.updatedAt === 'number').slice(0, MAX_REFS)
+    return parsed.filter((r): r is ConversationRef => typeof r?.id === 'string' && typeof r?.title === 'string' && typeof r?.updatedAt === 'number')
   } catch {
     return []
   }
 }
 
-function save(userId: number, refs: ConversationRef[]): void {
+export function removeLegacyRef(userId: number, id: string): void {
   try {
-    localStorage.setItem(keyFor(userId), JSON.stringify(refs.slice(0, MAX_REFS)))
+    const rest = loadLegacyRefs(userId).filter((r) => r.id !== id)
+    if (rest.length) localStorage.setItem(keyFor(userId), JSON.stringify(rest))
+    else localStorage.removeItem(keyFor(userId))
   } catch {
-    /* storage unavailable: the list just won't persist */
+    /* storage unavailable: nothing to clean */
   }
-}
-
-export function useConversationRefs(userId: number) {
-  const [refs, setRefs] = useState<ConversationRef[]>(() => load(userId))
-
-  const upsert = useCallback((ref: { id: string; title?: string }) => {
-    setRefs((current) => {
-      const existing = current.find((r) => r.id === ref.id)
-      const next = [{ id: ref.id, title: ref.title ?? existing?.title ?? 'New conversation', updatedAt: Date.now() }, ...current.filter((r) => r.id !== ref.id)]
-      save(userId, next)
-      return next.slice(0, MAX_REFS)
-    })
-  }, [userId])
-
-  const remove = useCallback((id: string) => {
-    setRefs((current) => {
-      const next = current.filter((r) => r.id !== id)
-      save(userId, next)
-      return next
-    })
-  }, [userId])
-
-  return { refs, upsert, remove }
-}
-
-export function shortTitle(text: string): string {
-  const t = text.replace(/\s+/g, ' ').trim()
-  return t.length > 42 ? `${t.slice(0, 41)}…` : t || 'New conversation'
 }
