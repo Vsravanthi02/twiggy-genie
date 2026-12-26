@@ -17,8 +17,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_max_cart_item_quantity
-from app.guardrails import check_dish
-from app.models import Cart, CartItem, Dish, Restaurant, User
+from app.guardrails import check_allergens, check_dish
+from app.models import Cart, CartItem, Conversation, Dish, Restaurant, User
 from app.schemas.cart import BudgetInfo, CartIssue, CartLine, CartRestaurant, CartView
 from app.services import eta_service, pricing_service
 from app.services.errors import CommerceError, ErrorCode
@@ -181,11 +181,29 @@ def _mutate(db: Session, user_id: int, operation) -> CartView:
         raise
 
 
-def add_item(db: Session, user_id: int, dish_id: str, quantity: int) -> CartView:
+def conversation_allergens(db: Session, user_id: int, conversation_id: str) -> list[str]:
+    """Phase 10.5.3: the allergies the user stated in ONE of their own Genie conversations, read on the server (never taken from the client).
+    An unknown conversation and another user's are the same error, so ids cannot be probed."""
+    row = db.get(Conversation, conversation_id) if isinstance(conversation_id, str) and conversation_id else None
+    if row is None or row.user_id != user_id:
+        raise CommerceError(ErrorCode.CONVERSATION_NOT_FOUND, "That conversation was not found.")
+    return sorted({str(a) for a in (row.session_allergens or []) if a})
+
+
+def add_item(db: Session, user_id: int, dish_id: str, quantity: int, *, conversation_id: str | None = None) -> CartView:
+    """`conversation_id` (optional; the chat's Add buttons send it): also refuse a dish that conflicts with an allergy the user stated in that chat.
+    Without it the behaviour is exactly as before (MCP and plain REST)."""
     def operation(user: User, cart: Cart | None) -> CartView:
         qty = check_quantity(quantity)
         dish, restaurant = _load_dish(db, dish_id)
         _require_orderable(user, dish, restaurant)
+        if conversation_id is not None:
+            stated = conversation_allergens(db, user.id, conversation_id)
+            check = check_allergens(stated, dish.allergens) if stated else None
+            if check is not None and not check.ok:
+                conflicts = list(check.conflicts) or ["unknown"]
+                raise CommerceError(ErrorCode.ALLERGEN_VIOLATION, f"{dish.name} contains {', '.join(conflicts)}, which you said to avoid in this chat.",
+                                    {"dish_id": dish.id, "dish_name": dish.name, "conflicting_allergens": conflicts, "source": "conversation"})
         items = _items(db, cart)
         _require_same_restaurant(db, cart, items, restaurant)
         cart = _ensure_cart(db, user, cart)

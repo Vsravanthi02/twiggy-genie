@@ -80,7 +80,9 @@ def test_a_stated_allergy_survives_every_fallback_search(chat, genie):
     genie.push(call("search_restaurants", dish="biryani"), call("search_restaurants", dish="rice"), call("search_restaurants", cuisine="South Indian"), Say("ok"))
     r = chat.send("I am allergic to peanuts, find biryani")
     started = r.of("tool_started")
-    assert len(started) == 3 and all("peanut" in e["data"]["arguments"]["exclude_allergens"] and "dairy" not in e["data"]["arguments"]["exclude_allergens"] for e in started)
+    # Phase 10.5.1: after an empty exact search a cuisine the user never named is a broadening that needs their say-so, so the third search is refused, not run.
+    assert len(started) == 2 and all("peanut" in e["data"]["arguments"]["exclude_allergens"] and "dairy" not in e["data"]["arguments"]["exclude_allergens"] for e in started)
+    assert [e["data"]["error"]["code"] for e in r.of("tool_error")] == ["BROADENING_NEEDS_USER"]
 
 
 # ============================================================================================ budget during alternative search
@@ -118,8 +120,9 @@ def test_repeated_empty_searches_are_bounded_and_the_model_is_told_to_stop(chat,
     genie.push(*[call("search_restaurants", dish=n) for n in names[:3]], call("search_restaurants", dish=names[3]),
                lambda rec: (seen.update(r=last_result(rec, "search_restaurants")), Say("There is no biryani in Bengaluru."))[1])
     r = chat.send("find a biryani")
-    assert len(r.of("tool_started")) == 3  # one targeted search plus two alternatives
-    assert r.of("tool_error")[0]["data"]["error"]["code"] == "SEARCH_LIMIT_REACHED"
+    assert len(r.of("tool_started")) == 3  # the budget covers the system's own related searches too, so the total stays bounded
+    codes = [e["data"]["error"]["code"] for e in r.of("tool_error")]
+    assert codes and set(codes) <= {"SEARCH_LIMIT_REACHED", "DUPLICATE_CALL"} and "SEARCH_LIMIT_REACHED" in codes
     assert seen["r"]["ok"] is False and "Answer the user now" in seen["r"]["error"]["message"]
     assert "no biryani" in r.text.lower()
 
@@ -149,7 +152,7 @@ def test_a_menu_is_allowed_for_a_restaurant_from_a_search_result(chat, genie):
 def test_alternatives_returned_are_real_eligible_dishes(chat, genie):
     seen = {}
     genie.push(call("search_restaurants", dish="biryani"), call("search_restaurants", cuisine="South Indian", limit=5), seen_into(seen, "r"))
-    chat.send("vegetarian biryani under 300")
+    chat.send("vegetarian biryani under 300, or any South Indian dish")  # the user names the cuisine, so broadening to it is allowed
     body = seen["r"]
     assert body["result"]["total"] > 0
     assert all(d["veg_type"] == "veg" and Decimal(d["price"]) <= 300 for d in dishes_of(body))
@@ -180,7 +183,7 @@ def test_the_step_limit_text_never_invents_results_when_nothing_matched(mcp_serv
 # ============================================================================================ checkout safety is unchanged
 def test_a_search_heavy_conversation_still_checks_out_through_the_gate(chat, genie, mcp_server, user, shop_engine):
     genie.push(call("search_restaurants", dish="rice", limit=1), lambda rec: calls(("add_to_cart", {"dish_id": last_result(rec, "search_restaurants")["result"]["results"][0]["matching_dishes"][0]["dish_id"], "quantity": 1})), Say("Added."))
-    r1 = chat.send("vegetarian rice under 300")
+    r1 = chat.send("add a vegetarian rice dish under 300")  # Phase 10.5.3: a description alone ("vegetarian rice under 300") no longer changes the cart
     assert r1.of("cart_updated")
     r2 = chat.send("checkout", conversation_id=r1.conversation_id)
     assert r2.of("confirmation_required") and not r2.of("order_placed")

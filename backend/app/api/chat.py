@@ -156,7 +156,9 @@ def _tools_of(row) -> list[ToolView] | None:
     for t in row.tool_trace:
         try:
             out.append(ToolView(name=t["name"], status=t.get("status", "ok") if t.get("status") in ("ok", "error", "refused", "running") else "ok", arguments=t.get("arguments") or {},
-                                duration_ms=t.get("duration_ms"), summary=t.get("summary"), error_code=t.get("error_code"), message=t.get("message"), initiated_by=t.get("initiated_by")))
+                                duration_ms=t.get("duration_ms"), summary=t.get("summary"), error_code=t.get("error_code"), message=t.get("message"), initiated_by=t.get("initiated_by"),
+                                outcome=t.get("outcome") if isinstance(t.get("outcome"), dict) else None,
+                                snapshot=t.get("snapshot") if isinstance(t.get("snapshot"), dict) else None))
         except (KeyError, TypeError, ValueError):
             continue
     return out or None

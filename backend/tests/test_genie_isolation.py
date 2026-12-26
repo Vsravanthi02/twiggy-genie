@@ -76,7 +76,7 @@ def test_the_conversation_view_shows_only_the_callers_own_transcript_and_no_conf
 def test_carts_are_isolated_between_users_in_chat(mcp_server, genie, alice, bob, dish, shop_engine):
     a, b = client(mcp_server, alice), client(mcp_server, bob)
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=3), Say("added"))
-    a.send("add three")
+    a.send(f"add three {dish['name']}")
     seen = {}
     genie.push(call("view_cart"), lambda rec: (seen.update(r=last_result(rec, "view_cart")), Say("empty"))[1])
     r = b.send("what is in my cart")
@@ -140,7 +140,7 @@ def test_concurrent_turns_from_different_users_do_not_mix(mcp_server, genie, ali
         barrier.wait(10)
         results[name] = c.send(text)
 
-    ts = [threading.Thread(target=go, args=("alice", a, "alice wants food")), threading.Thread(target=go, args=("bob", b, "bob wants chicken"))]
+    ts = [threading.Thread(target=go, args=("alice", a, f"alice here: add one {dish['name']}")), threading.Thread(target=go, args=("bob", b, f"bob here: add two {chicken['name']}"))]
     [t.start() for t in ts]
     [t.join(60) for t in ts]
     assert results["alice"].status_code == results["bob"].status_code == 200

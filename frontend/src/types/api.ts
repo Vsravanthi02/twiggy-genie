@@ -191,6 +191,34 @@ export interface ChatStatus {
   model: string | null
 }
 
+/** Phase 10.5.1 (additive): what kind of result a search was. Absent in chats saved before it existed. */
+export interface SearchOutcome {
+  role: 'primary' | 'alternative' | 'related'
+  total: number
+  requested?: string | null
+  relaxed_to?: string | null
+  label?: string | null
+  diagnosis?: { cause: string; [key: string]: unknown }
+}
+
+/** Phase 10.5.2 (additive): the result cards exactly as they were shown when the reply was made. A historical record: never re-fetched, never authoritative. */
+export interface ResultSnapshot {
+  kind: 'search' | 'menu'
+  total: number
+  applied?: { city?: string | null; diet?: string | null; request_diet?: string | null; allergens?: string[] | null; dish_category?: string | null }
+  results?: RestaurantResult[]
+  restaurant?: MenuResponse['restaurant']
+  items?: MenuItem[]
+}
+
+/** Whether a dish can be ordered NOW (today's profile, restaurant and price). Current-action metadata, separate from the historical card. */
+export interface DishStatus {
+  dish_id: string
+  orderable: boolean
+  price: string | null
+  reason: { code: string; message: string; conflicting_allergens: string[] } | null
+}
+
 export interface SavedToolCall {
   name: string
   status: 'ok' | 'error' | 'refused' | 'running'
@@ -200,6 +228,8 @@ export interface SavedToolCall {
   error_code: string | null
   message: string | null
   initiated_by: string | null
+  outcome?: SearchOutcome | null
+  snapshot?: ResultSnapshot | null
 }
 
 export interface ConversationView {

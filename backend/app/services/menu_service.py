@@ -116,3 +116,38 @@ def get_menu(
     )
     db.rollback()  # read-only: end the transaction so no connection sits idle inside one
     return response
+
+
+MAX_STATUS_IDS = 40
+
+
+def dish_status(db: Session, user_id: int, dish_ids: list[str], exclude_allergens=None, conversation_id: str | None = None) -> list[dict]:
+    """Phase 10.5.2: can these dishes be ordered NOW? Used for dishes shown in a saved chat, whose cards are a historical record.
+
+    Uses the same rules as adding to the cart (cart_service._require_orderable): today's stored diet and allergens (plus any allergens the caller adds,
+    for example ones stated in the chat), the restaurant open now and in today's delivery city, and today's price. It only reports; the cart and
+    checkout still enforce everything themselves, so this can never make an incompatible dish orderable.
+    """
+    from app.services.cart_service import conversation_allergens  # local import: cart_service is the owner of the add-time rules
+
+    user = load_user(db, user_id)
+    # Phase 10.5.3: a chat's own allergies are read from the caller's own conversation on the server; what the client sends can only ADD to them.
+    stated = conversation_allergens(db, user_id, conversation_id) if conversation_id is not None else []
+    allergens = sorted(set(user.allergens or []) | set(parse_allergen_filter(exclude_allergens)) | set(stated))
+    out: list[dict] = []
+    for dish_id in list(dict.fromkeys(i for i in dish_ids if isinstance(i, str) and i))[:MAX_STATUS_IDS]:
+        dish = db.get(Dish, dish_id)
+        if dish is None:
+            out.append({"dish_id": dish_id, "orderable": False, "price": None,
+                        "reason": {"code": ErrorCode.DISH_NOT_FOUND, "message": "This dish is no longer available.", "conflicting_allergens": []}})
+            continue
+        restaurant = db.get(Restaurant, dish.restaurant_id)
+        check = check_dish(user.diet, allergens, dish)
+        reason = check.reason()
+        if reason is None and not restaurant.is_open:
+            reason = {"code": ErrorCode.RESTAURANT_CLOSED, "message": f"{restaurant.name} is closed right now.", "conflicting_allergens": []}
+        elif reason is None and restaurant.city != user.city:
+            reason = {"code": ErrorCode.CITY_MISMATCH, "message": f"{restaurant.name} is outside your current delivery city.", "conflicting_allergens": []}
+        out.append({"dish_id": dish.id, "orderable": reason is None, "price": f"{dish.price:.2f}", "reason": reason})
+    db.rollback()  # read-only
+    return out

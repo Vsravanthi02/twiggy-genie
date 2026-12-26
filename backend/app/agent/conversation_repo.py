@@ -202,3 +202,26 @@ def digest(name: str, payload: Any, limit: int = 700) -> str:
     except (KeyError, TypeError, AttributeError):
         return ""
     return text[:limit]
+
+
+SNAPSHOT_RESTAURANTS = 5
+SNAPSHOT_DISHES = 3
+SNAPSHOT_MENU_ITEMS = 8
+
+
+def snapshot(name: str, payload: Any) -> dict | None:
+    """Phase 10.5.2: exactly what the result cards showed when the reply was made (the tool's own result, trimmed to what is drawn), so a saved chat is
+    redrawn from it and never re-fetched with today's profile. Display data only: never ids that authorise anything. It is a historical record, not
+    authoritative for price, allergen safety or checkout: those are always re-checked against current data."""
+    try:
+        if name == "search_restaurants":
+            applied = payload.get("applied") or {}
+            return {"kind": "search", "total": payload.get("total", 0),
+                    "applied": {k: applied.get(k) for k in ("city", "diet", "request_diet", "allergens", "dish_category")},
+                    "results": [{**{k: v for k, v in r.items() if k != "matching_dishes"}, "matching_dishes": [dict(d) for d in r.get("matching_dishes", [])[:SNAPSHOT_DISHES]]}
+                                for r in payload.get("results", [])[:SNAPSHOT_RESTAURANTS]]}
+        if name == "get_menu":
+            return {"kind": "menu", "total": payload.get("total", 0), "restaurant": payload.get("restaurant"), "items": [dict(i) for i in payload.get("items", [])[:SNAPSHOT_MENU_ITEMS]]}
+    except (AttributeError, TypeError):
+        return None
+    return None

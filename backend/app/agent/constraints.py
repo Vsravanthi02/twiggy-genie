@@ -142,3 +142,99 @@ def unsupported_success_claim(text: str, *, order_status_seen: bool, cancel_succ
     if _CANCEL_CLAIM.search(text) and not cancel_succeeded:
         return True
     return False
+
+
+# ---- false cart claims (Phase 10.5.3) ----------------------------------------------------------------------------------
+_CART_CLAIM = re.compile(
+    r"\b(?:i(?:'ve| have)?|we(?:'ve| have)?)\s+(?:now\s+|just\s+|also\s+|successfully\s+|gone ahead and\s+|went ahead and\s+)?(?:added|put|removed|swapped|replaced|cleared|emptied|updated|increased|reduced)\b"
+    r"|\b(?:has|have) been (?:added|removed|swapped|replaced|updated)\b|\b(?:is|are) now in your (?:cart|basket)\b|\badded\b[^.!?\n]{0,50}\bto your (?:cart|basket)\b"
+    r"|\byour (?:cart|basket) (?:now )?(?:has|contains|includes)\b|^\s*(?:added|done|removed|swapped)\b", re.IGNORECASE | re.MULTILINE)
+CART_UNCHANGED_NOTE = "I haven't changed your cart. If you'd like one of these, tell me which one to add."
+
+
+def without_cart_claims(text: str, *, refused: bool) -> str:
+    """When no cart change succeeded in this turn, remove any sentence claiming one, and say plainly that the cart is unchanged if a change was refused."""
+    if not text:
+        return text
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n", text) if s.strip()]
+    claims = [s for s in sentences if _CART_CLAIM.search(s)]
+    if not claims and not refused:
+        return text
+    body = text
+    for s in claims:
+        body = body.replace(s, "")
+    body = re.sub(r"[ \t]{2,}", " ", body)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    if CART_UNCHANGED_NOTE not in body:
+        body = (body + "\n\n" + CART_UNCHANGED_NOTE).strip()
+    return body
+
+# ---- partly successful cart changes (Phase 10.5.3) ---------------------------------------------------------------------
+_NOT_A_FAILURE = {"CART_MUTATION_ALREADY_DONE"}  # the change WAS made, earlier in the same message
+_UNREQUESTED = {"CART_MUTATION_NOT_AUTHORIZED", "CART_REFERENCE_AMBIGUOUS"}  # the user never asked for it: nothing to report as "not done"
+_WHY = {
+    "ALLERGEN_VIOLATION": "it conflicts with your allergy settings", "SESSION_ALLERGEN_CONFLICT": "it contains something you said to avoid",
+    "DIET_VIOLATION": "it does not match your dietary preference", "RESTAURANT_CLOSED": "the restaurant is closed right now",
+    "CITY_MISMATCH": "the restaurant is outside your delivery city", "RESTAURANT_MISMATCH": "your cart has dishes from a different restaurant",
+    "DISH_NOT_FOUND": "that dish is not available", "CART_ITEM_NOT_FOUND": "it is not in your cart", "BUDGET_WOULD_BE_EXCEEDED": "it would go over your budget",
+    "INVALID_QUANTITY": "that quantity is not allowed",
+}
+
+
+def _key(entry: dict) -> tuple:
+    return entry["tool"], entry.get("dish"), entry.get("new")
+
+
+def unresolved_cart_failures(log: list[dict]) -> list[dict]:
+    """Cart calls in this turn that failed and were not followed by a successful call for the same action and dish."""
+    out = []
+    for i, e in enumerate(log):
+        if e["ok"] or e.get("code") in _NOT_A_FAILURE:
+            continue
+        if any(later["ok"] and _key(later) == _key(e) for later in log[i + 1:]):
+            continue  # e.g. a wrong quantity refused, then the right one applied
+        out.append(e)
+    return out
+
+
+def with_cart_outcome(text: str, log: list[dict], names: dict[str, str], cart: dict | None) -> str:
+    """Some cart changes succeeded and some did not. The model's own claims about the cart cannot be trusted sentence by sentence, so they are removed and
+    replaced by what the services actually did, what was not done (and why, when known) and the resulting cart. Never "I added both" when one failed."""
+    name = lambda d: names.get(d or "", "that dish")  # noqa: E731
+    done: list[str] = []
+    for e in log:
+        if not e["ok"]:
+            continue
+        q = e.get("quantity")
+        phrase = {"add_to_cart": f"added {q or 1} × {name(e.get('dish'))}", "set_item_quantity": f"set {name(e.get('dish'))} to {q}",
+                  "remove_item": f"removed {name(e.get('dish'))}", "replace_item": f"replaced {name(e.get('dish'))} with {name(e.get('new'))}",
+                  "clear_cart": "emptied the cart"}.get(e["tool"], "changed the cart")
+        if phrase not in done:
+            done.append(phrase)
+    failed: list[str] = []
+    for e in unresolved_cart_failures(log):
+        if e.get("code") in _UNREQUESTED:
+            continue
+        phrase = {"add_to_cart": f"{name(e.get('dish'))} was not added", "set_item_quantity": f"the quantity of {name(e.get('dish'))} was not changed",
+                  "remove_item": f"{name(e.get('dish'))} was not removed", "replace_item": f"{name(e.get('dish'))} was not replaced",
+                  "clear_cart": "the cart was not emptied"}.get(e["tool"], "one change was not made")
+        why = _WHY.get(e.get("code") or "")
+        phrase = f"{phrase} ({why})" if why else phrase
+        if phrase not in failed:
+            failed.append(phrase)
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n", text or "") if s.strip()]
+    body = text or ""
+    for s in sentences:
+        if _CART_CLAIM.search(s):
+            body = body.replace(s, "")
+    body = re.sub(r"[ \t]{2,}", " ", body)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    parts = ["What changed in your cart: " + "; ".join(done) + "."] if done else []
+    if failed:
+        parts.append("Not changed: " + "; ".join(failed) + ".")
+    if cart is not None:
+        from app.agent.prompts import inr  # local import: prompts is a sibling module that does not import this one at load time
+
+        items = cart.get("items") or []
+        parts.append("Your cart now has: " + "; ".join(f"{i['quantity']} × {i['name']}" for i in items) + f" (total {inr(cart['total'])})." if items else "Your cart is now empty.")
+    return (body + "\n\n" + " ".join(parts)).strip()

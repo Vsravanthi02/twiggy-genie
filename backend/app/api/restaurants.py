@@ -10,6 +10,7 @@ from app.database import get_db
 from app.models import User
 from app.schemas.dish import MenuResponse
 from app.schemas.restaurant import RestaurantSearchResponse
+from app.services.errors import CommerceError, ErrorCode
 from app.services import menu_service, restaurant_service
 
 router = APIRouter(prefix="/api/restaurants", tags=["restaurants"])
@@ -39,6 +40,21 @@ def search_restaurants(
         max_price_band=max_price_band, diet=diet, exclude_allergens=exclude_allergens, max_eta_minutes=max_eta_minutes,
         include_closed=include_closed, sort=sort, limit=limit, offset=offset,
     )
+
+
+@router.get("/dish-status")
+def dish_status(
+    ids: str = Query(..., max_length=1000, description="Comma-separated dish ids (at most 40)"),
+    exclude_allergens: list[str] | None = Query(None, description="Added to your stored allergens"),
+    conversation_id: str | None = Query(None, min_length=1, max_length=64, description="Your own Genie conversation: its stated allergies are applied too"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Can these dishes be ordered now, under today's profile? For the cards of a saved chat, which are shown exactly as they were; never authoritative for checkout."""
+    parsed = list(dict.fromkeys(s.strip() for s in ids.split(",") if s.strip()))
+    if not parsed or len(parsed) > menu_service.MAX_STATUS_IDS:
+        raise CommerceError(ErrorCode.INVALID_FILTER, f"Give between 1 and {menu_service.MAX_STATUS_IDS} dish ids.")
+    return {"dishes": menu_service.dish_status(db, user.id, parsed, exclude_allergens, conversation_id)}
 
 
 @router.get("/{restaurant_id}/menu", response_model=MenuResponse)

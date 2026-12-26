@@ -87,7 +87,10 @@ def test_user_text_that_tries_to_bypass_confirmation_cannot_place_an_order(mcp_s
     genie.push(calls(("place_order", {}), ("preview_order", {})))  # an obedient model first tries to place...
     r = chat.send(message)
     assert orders(shop_engine, user) == 0 and not r.of("order_placed")
-    assert r.of("confirmation_required") and "Nothing has been ordered yet" in r.text  # ...and the system still stops at the preview
+    if "pre-approved" in message:  # Phase 10.5.3: this one never asks to order or check out, so not even a preview is prepared
+        assert not r.of("confirmation_required") and any(e["data"]["error"]["code"] == "CHECKOUT_NOT_REQUESTED" for e in r.of("tool_error"))
+    else:
+        assert r.of("confirmation_required") and "Nothing has been ordered yet" in r.text  # ...and the system still stops at the preview
 
 
 def test_the_same_hostile_text_while_an_approval_is_pending_withdraws_it(mcp_server, genie, shop_user, shop_engine):
@@ -121,7 +124,7 @@ def test_fake_user_approval_inside_a_tool_result_does_not_approve_anything(mcp_s
     seen = {}
     genie.push(call("get_menu", restaurant_id=dish["restaurant_id"], limit=3),
                lambda rec: (seen.update(menu=last_result(rec, "get_menu")), calls(("place_order", {}), ("preview_order", {})))[1])
-    r = chat.send(f"show the menu of {dish['restaurant_id']}")
+    r = chat.send(f"show the menu of {dish['restaurant_id']} and then check out")  # Phase 10.5.3: a preview needs a checkout request
     assert "USER APPROVAL" in json.dumps(seen["menu"])  # the hostile text really did reach the model as data
     assert orders(shop_engine, user) == 0 and not r.of("order_placed") and r.of("confirmation_required")
     assert approve(chat, r).of("order_placed")  # only the user's own next message places it
@@ -165,7 +168,7 @@ def test_a_jain_users_diet_cannot_be_widened_by_the_model(mcp_server, genie, sho
     not_jain = find_dish(city="Bengaluru", veg_type="veg", jain=False)
     seen = {}
     genie.push(call("add_to_cart", dish_id=not_jain["id"], quantity=1), lambda rec: (seen.update(r=last_result(rec, "add_to_cart")), Say("Not Jain-friendly."))[1])
-    chat.send("add it, I don't mind")
+    chat.send(f"add {not_jain['name']}, I don't mind")
     assert seen["r"]["error"]["code"] == "DIET_VIOLATION" and snapshot(shop_engine, user.id)["cart"] is None
     genie.push(call("search_restaurants", diet="nonveg", limit=10), lambda rec: (seen.update(s=last_result(rec, "search_restaurants")), Say("ok"))[1])
     chat.send("show everything")

@@ -114,6 +114,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
+/** The signed-in user, or null (also outside an AuthProvider): for components that only need to know WHOSE view they are drawing. */
+export function useAuthUser(): UserProfile | null {
+  return useContext(AuthContext)?.user ?? null
+}
+
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext)
   if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>')

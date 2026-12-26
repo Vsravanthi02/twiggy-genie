@@ -33,6 +33,7 @@ class ErrorCode:
     PRICE_CHANGED = "PRICE_CHANGED"
     HIGH_VALUE_CONFIRMATION_REQUIRED = "HIGH_VALUE_CONFIRMATION_REQUIRED"
     DELIVERY_LOCATION_INVALID = "DELIVERY_LOCATION_INVALID"
+    CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"  # unknown OR another user's (indistinguishable on purpose)
 
 
 HTTP_STATUS = {
@@ -45,6 +46,7 @@ HTTP_STATUS = {
     ErrorCode.CART_TOTAL_TOO_LARGE: 422,
     ErrorCode.INVALID_CONFIRMATION: 422,
     ErrorCode.CONFIRMATION_NOT_FOUND: 404,
+    ErrorCode.CONVERSATION_NOT_FOUND: 404,
     # Everything else is a conflict between the request and current state or the user's profile.
 }
 

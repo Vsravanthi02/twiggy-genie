@@ -1,0 +1,167 @@
+"""Why did a search for a SPECIFIC dish return nothing, and what is the closest related dish family? (read-only; used by Genie only, not an MCP tool.)
+
+An empty search result says nothing about WHY. Rather than let the model guess, the cause is decided here from the dataset and the same deterministic
+guardrails the search itself uses. The dishes whose NAME matches the request (the same word matching the search uses) are followed through a fixed funnel:
+
+    name matches  ->  sold in the delivery city  ->  at an open restaurant  ->  allowed by the stored/session diet and allergens  ->  within the price limit
+
+The first stage that leaves nothing is the cause. Availability comes before the restrictions on purpose: a dish that is not sold in the city at all is not
+"blocked" by an allergy the user could change, so the allergy is never blamed for it. If dishes survive every stage, or the request has no name match at all, nothing is blamed ("unknown"):
+an honest generic answer is better than an invented reason. Restrictions are never relaxed here: nothing in this module widens a search, it only
+reads the data to explain one.
+
+`related_terms()` proposes broader NAME terms of the same dish family by dropping leading qualifiers ("egg fried rice" -> "fried rice" -> "rice").
+It adds no dish-specific rules and never leaves the requested family for a cuisine. The caller runs those terms through the ordinary search, so
+every restriction still applies to them.
+"""
+import re
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.guardrails import check_dish
+from app.guardrails.allergens import check_allergens
+from app.guardrails.dietary import check_diet
+from app.models import Dish, Restaurant
+from app.services.food_taxonomy import _FILLER
+from app.services.query_filters import name_contains_all
+
+DIET_WORDS = {"veg": "vegetarian", "jain": "Jain", "eggetarian": "eggetarian (vegetarian plus egg)", "nonveg": "non-vegetarian"}
+_TOKEN = re.compile(r"[a-z]+")
+MIN_HEAD_LENGTH = 4  # a one-word fallback shorter than this ("dal", "rolls") is too vague to stand for a dish family
+DISCLAIMER = "This is based on the allergen information listed in the dataset, not a medical guarantee."
+
+
+def allergen_word(value: str) -> str:
+    return value.replace("_", " ")
+
+
+def _join(words: list[str]) -> str:
+    return ", ".join(words[:-1]) + " or " + words[-1] if len(words) > 1 else (words[0] if words else "")
+
+
+def related_terms(dish: str | None) -> list[str]:
+    """Broader dish-NAME terms of the same family, most specific first: drop leading words while two or more remain, then the last word alone."""
+    words = [w for w in _TOKEN.findall((dish or "").lower()) if w not in _FILLER]
+    if len(words) < 2:
+        return []
+    terms = [" ".join(words[i:]) for i in range(1, len(words) - 1)]  # "egg fried rice" -> "fried rice"
+    head = words[-1]
+    if len(head) >= MIN_HEAD_LENGTH:
+        terms.append(head)  # -> "rice"
+    return list(dict.fromkeys(terms))
+
+
+def diagnose(db: Session, user, *, dish: str, city: str, session_allergens: set[str], request_diet: str | None, max_price) -> dict:
+    """The deterministic cause for an empty search for `dish`. Facts only: {"cause", "requested", ...}; the sentence is rendered by `lead_text`."""
+    stored_allergens = set(user.allergens or [])
+    session_only = set(session_allergens) - stored_allergens
+    allergens = sorted(stored_allergens | set(session_allergens))
+    out: dict = {"cause": "unknown", "requested": dish}
+    clause = name_contains_all(Dish.name, dish)
+    if clause is None:
+        return out
+    rows = db.execute(select(Dish, Restaurant).join(Restaurant, Restaurant.id == Dish.restaurant_id).where(clause)).all()
+    out["name_matches"] = len(rows)
+    if not rows:
+        out["cause"] = "not_in_menu"
+        return out
+
+    # 1. city: a dish that is not sold here at all is not "blocked" by anything the user could change
+    in_city = [(d, r) for d, r in rows if r.city == city]
+    if not in_city:
+        out["cause"] = "city"
+        out["city"] = city
+        out["other_cities"] = sorted({r.city for _, r in rows})
+        return out
+    # 2. open now
+    opened = [(d, r) for d, r in in_city if r.is_open]
+    if not opened:
+        out["cause"] = "closed"
+        out["city"] = city
+        return out
+    # 3. diet and allergens, for the dishes that DO exist here and are open
+    allowed = []
+    diet_conflicts: set[str] = set()
+    allergen_conflicts: set[str] = set()
+    for d, r in opened:
+        diet_ok = check_dish(user.diet, [], d).ok and (not request_diet or check_diet(request_diet, d.veg_type, d.jain_friendly).ok)
+        allergen = check_allergens(allergens, d.allergens)
+        if diet_ok and allergen.ok:
+            allowed.append((d, r))
+            continue
+        if not diet_ok:
+            diet_conflicts.add(d.veg_type)
+        if not allergen.ok:
+            allergen_conflicts.update(allergen.conflicts)
+    if not allowed:
+        out["cause"] = "restriction"
+        if diet_conflicts:
+            strict = request_diet if request_diet and not check_diet(request_diet, "nonveg", False).ok else user.diet
+            out["diet"] = strict
+            out["diet_source"] = "chat" if strict == request_diet and strict != user.diet else "profile"
+            out["veg_types"] = sorted(diet_conflicts)
+        if allergen_conflicts:
+            out["allergens"] = sorted(allergen_conflicts)
+            out["allergen_source"] = "chat" if allergen_conflicts <= session_only else "profile"
+        if not diet_conflicts and not allergen_conflicts:  # a dish whose data could not be verified is blocked too; do not pretend to know which rule
+            out["cause"] = "unknown"
+        return out
+    opened = allowed
+    # 4. price
+    if max_price is not None:
+        cap = Decimal(str(max_price))
+        if not [1 for d, _ in opened if Decimal(d.price) <= cap]:
+            out["cause"] = "budget"
+            out["budget"] = f"{cap:.0f}"
+            out["cheapest"] = str(min(Decimal(d.price) for d, _ in opened))
+            return out
+    return out  # matching dishes pass every stage: some other filter (rating, ETA, restaurant name) removed them; nothing to blame
+
+
+def lead_text(diag: dict, *, related_total: int | None, related_term: str | None, city: str | None) -> str | None:
+    """The explanation shown BEFORE any alternative, rendered from the facts above (never from model text). None when there is nothing grounded to say."""
+    cause, req = diag.get("cause"), diag.get("requested", "that dish")
+    quoted = f"“{req}”"
+    if cause == "restriction":
+        reasons = []
+        if diag.get("allergens"):
+            who = "you told me in this chat to avoid" if diag.get("allergen_source") == "chat" else "your profile asks me to avoid"
+            reasons.append(f"it lists {_join([allergen_word(a) for a in diag['allergens']])}, which {who}")
+        if diag.get("diet"):
+            who = "this chat" if diag.get("diet_source") == "chat" else "your profile"
+            kinds = _join([{"nonveg": "non-vegetarian", "egg": "egg-based", "veg": "vegetarian"}.get(v, v) for v in diag.get("veg_types", [])])
+            reasons.append(f"it is {kinds}, which does not fit the {DIET_WORDS.get(diag['diet'], diag['diet'])} preference from {who}")
+        head = f"I won't recommend {quoted}: " + " and ".join(reasons) + "." if reasons else f"I couldn't find {quoted} that fits your saved restrictions."
+        if diag.get("allergens"):
+            head += " " + DISCLAIMER
+    elif cause == "city":
+        head = f"{quoted} is not available in {diag.get('city') or city or 'your delivery city'} in this dataset; it is listed only in {_join(diag.get('other_cities', [])) or 'other cities'}."
+    elif cause == "closed":
+        head = f"Every restaurant serving {quoted} in {diag.get('city') or city or 'your city'} is closed right now."
+    elif cause == "budget":
+        head = f"{quoted} is available in {diag.get('city') or city or 'your city'}, but the cheapest option costs ₹{diag.get('cheapest')}, above your ₹{diag.get('budget')} limit."
+    elif cause == "not_in_menu":
+        head = f"I couldn't find any dish called {quoted} in the menu data."
+    else:
+        head = f"No dishes matched {quoted} with your current filters."
+    if related_total:
+        tail = f" I found some related {related_term} dishes that keep all of your limits; they are shown below as alternatives, not as exact matches."
+    elif related_term:
+        tail = f" I also checked related {related_term} dishes within your limits and found none."
+    else:
+        tail = ""
+    return head + tail
+
+
+def alternative_label(diag: dict, term: str) -> str:
+    """The heading above alternative cards, built from the facts (so it never overstates what was checked)."""
+    base = term[:1].upper() + term[1:]
+    if diag.get("cause") == "restriction":
+        if diag.get("allergens") and not diag.get("diet"):
+            return f"{base} without listed {_join([allergen_word(a) for a in diag['allergens']])} allergens"
+        if diag.get("diet") and not diag.get("allergens"):
+            return f"{base} that fit your {DIET_WORDS.get(diag['diet'], diag['diet'])} preference"
+        return f"{base} that fit your dietary and allergy settings"
+    return f"{base} within your limits"

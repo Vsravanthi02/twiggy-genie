@@ -163,7 +163,7 @@ def test_the_llm_call_limit_stops_a_looping_model(mcp_server, chat, genie):
 def test_add_then_absolute_quantity_then_incremental_quantity(mcp_server, chat, genie, veg_user, shop_engine, veg_dishes):
     d = veg_dishes[0]["id"]
     genie.push(call("add_to_cart", dish_id=d, quantity=1), Say("Added one."))
-    r1 = chat.send("add one of those", conversation_id=None)
+    r1 = chat.send(f"add one {veg_dishes[0]['name']}", conversation_id=None)
     cid = r1.conversation_id
     assert lines(shop_engine, veg_user) == [(d, 1)] and r1.of("cart_updated")[-1]["data"]["cart"]["item_count"] == 1
     genie.push(call("set_item_quantity", dish_id=d, quantity=2), Say("Now two."))
@@ -182,7 +182,7 @@ def test_add_then_absolute_quantity_then_incremental_quantity(mcp_server, chat, 
 def test_the_cart_event_is_the_authoritative_service_response(mcp_server, chat, genie, veg_user, veg_dishes):
     d = veg_dishes[0]
     genie.push(call("add_to_cart", dish_id=d["id"], quantity=2), Say("ok"))
-    r = chat.send("two of those")
+    r = chat.send(f"add two {d['name']}")
     cart = r.of("cart_updated")[-1]["data"]["cart"]
     live = ok(mcp_call(mcp_server, token_of(veg_user), "view_cart"))
     assert cart == live and cart["items"][0]["unit_price"] == f"{float(d['price']):.2f}" and cart["currency" if "currency" in cart else "total"]
@@ -193,7 +193,7 @@ def test_replace_swaps_atomically_within_the_same_restaurant(mcp_server, chat, g
     add_direct(mcp_server, veg_user, a, 2)
     before = snapshot(shop_engine, veg_user.id)
     genie.push(call("replace_item", old_dish_id=a, new_dish_id=b), Say("Swapped."))
-    r = chat.send("replace it with the other one")
+    r = chat.send(f"replace it with {veg_dishes[1]['name']}")
     after = snapshot(shop_engine, veg_user.id)
     assert after["items"] == [(b, 2)] and after["cart"][1] == before["cart"][1] + 1  # one version bump for the whole swap
     assert r.of("cart_updated")
@@ -208,7 +208,7 @@ def test_destructive_edits_need_the_user_to_have_asked(mcp_server, chat, genie, 
                              ("clear_cart", {}, "show me the menu")):
         genie.push(call(tool, **args), lambda rec, t=tool: (seen.update({t: result_of(rec, t)}), Say("ok"))[1])
         r = chat.send(said)
-        assert seen[tool]["error"]["code"] == "USER_INTENT_NOT_CLEAR" and not r.of("tool_started")
+        assert seen[tool]["error"]["code"] == "CART_MUTATION_NOT_AUTHORIZED" and not r.of("tool_started")  # Phase 10.5.3: one code for every unrequested cart change
     assert snapshot(shop_engine, veg_user.id) == before
 
 
@@ -240,7 +240,7 @@ def test_a_cross_restaurant_replacement_is_rejected_by_the_service_and_nothing_c
     before = snapshot(shop_engine, veg_user.id)
     seen = {}
     genie.push(call("replace_item", old_dish_id=a["id"], new_dish_id=other["id"]), lambda rec: (seen.update(r=result_of(rec, "replace_item")), Say("They are from different restaurants."))[1])
-    chat.send("replace it with that other place's dish")
+    chat.send(f"replace it with the {other['name']} from that other place")
     assert seen["r"]["error"]["code"] == "RESTAURANT_MISMATCH" and snapshot(shop_engine, veg_user.id) == before
 
 
@@ -313,7 +313,7 @@ def test_an_explicit_total_budget_blocks_a_cart_change_that_would_exceed_it(mcp_
     qty = int(300 // cheap["price"]) + 1  # just over Rs 300
     seen = {}
     genie.push(call("add_to_cart", dish_id=cheap["id"], quantity=qty), lambda rec: (seen.update(r=result_of(rec, "add_to_cart")), Say("That would be over your budget."))[1])
-    r = chat.send("order some of that, budget is 300")
+    r = chat.send(f"add {qty} {cheap['name']}, budget is 300")
     assert r.data("constraint_recorded")["amount_inr"] == "300.00"
     err = seen["r"]["error"]
     assert err["code"] == "BUDGET_WOULD_BE_EXCEEDED" and float(err["details"]["new_total"]) > 300 and err["details"]["budget"] == "300.00"
@@ -324,12 +324,12 @@ def test_a_change_within_the_budget_still_works_and_raising_the_budget_needs_the
     cheap = min(veg_dishes, key=lambda d: d["price"])
     over = int(300 // cheap["price"]) + 1
     genie.push(call("add_to_cart", dish_id=cheap["id"], quantity=1), Say("Added."))
-    r = chat.send("add one, under 300")
+    r = chat.send(f"add one {cheap['name']}, under 300")
     cid = r.conversation_id
     assert lines(shop_engine, veg_user) == [(cheap["id"], 1)]
     seen = {}
     genie.push(call("set_item_quantity", dish_id=cheap["id"], quantity=over), lambda rec: (seen.update(r=result_of(rec, "set_item_quantity")), Say("Over budget."))[1])
-    chat.send("make it a lot", conversation_id=cid)
+    chat.send(f"make it {over}", conversation_id=cid)
     assert seen["r"]["error"]["code"] == "BUDGET_WOULD_BE_EXCEEDED" and lines(shop_engine, veg_user) == [(cheap["id"], 1)]
     # the model cannot raise the budget on its own...
     genie.push(call("set_explicit_budget", amount_inr=5000), lambda rec: (seen.update(r=result_of(rec, "set_explicit_budget")), Say("I can't."))[1])
@@ -337,7 +337,7 @@ def test_a_change_within_the_budget_still_works_and_raising_the_budget_needs_the
     assert seen["r"]["error"]["code"] == "BUDGET_NOT_STATED_BY_USER"
     # ...only the user can
     genie.push(call("set_item_quantity", dish_id=cheap["id"], quantity=over), Say("Done."))
-    r = chat.send("ok my budget is 5000, make it a lot", conversation_id=cid)
+    r = chat.send(f"ok my budget is 5000, make it {over}", conversation_id=cid)
     assert r.data("constraint_recorded")["amount_inr"] == "5000.00" and lines(shop_engine, veg_user) == [(cheap["id"], over)]
 
 
@@ -409,7 +409,7 @@ def test_closed_restaurants_cannot_be_ordered_from(mcp_server, chat, genie, veg_
     closed = find_dish(city="Bengaluru", is_open=False, veg_type="veg", no_allergen="peanut")
     seen = {}
     genie.push(call("add_to_cart", dish_id=closed["id"], quantity=1), lambda rec: (seen.update(r=result_of(rec, "add_to_cart")), Say("It is closed."))[1])
-    chat.send("add that")
+    chat.send(f"add {closed['name']}")
     assert seen["r"]["error"]["code"] == "RESTAURANT_CLOSED" and snapshot(shop_engine, veg_user.id)["cart"] is None
 
 
@@ -490,7 +490,7 @@ def test_provider_failures_become_safe_errors_and_the_conversation_survives(mcp_
 def test_a_failure_after_a_tool_ran_keeps_the_history_valid(mcp_server, chat, genie, veg_user, shop_engine, veg_dishes):
     d = veg_dishes[0]["id"]
     genie.push(call("add_to_cart", dish_id=d, quantity=1), ProviderTimeout(), ProviderTimeout(), ProviderTimeout())
-    r = chat.send("add one")
+    r = chat.send(f"add one {veg_dishes[0]['name']}")
     assert lines(shop_engine, veg_user) == [(d, 1)] and r.of("cart_updated") and r.data("error")["error"]["code"] == "LLM_TIMEOUT"
     assert "I made that change, but I couldn't finish my reply" in r.text and "1 ×" in r.text and "Nothing has been ordered" in r.text  # a deterministic summary of what really happened
     genie.push(Say("You have one item."))

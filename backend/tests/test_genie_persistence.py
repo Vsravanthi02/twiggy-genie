@@ -122,14 +122,14 @@ def test_the_conversation_survives_a_real_application_restart(mcp_server, genie,
 def test_deleting_a_conversation_removes_it_and_its_messages_but_not_the_cart_or_orders(mcp_server, genie, alice, dish, shop_engine):
     a = client(mcp_server, alice)
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=1), Say("Added."))
-    r = a.send("add something")
+    r = a.send(f"add one {dish['name']}")
     placed_order = None
     from tests.test_genie_confirmation import stage  # a second conversation with a real order
     r2 = a.send("checkout", conversation_id=r.conversation_id)
     assert r2.of("confirmation_required")
     assert a.send("", conversation_id=r.conversation_id, approval={"approval_id": r2.approval_id, "decision": "approve"}).of("order_placed")
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=2), Say("Added again."))
-    r3 = a.send("add two more")
+    r3 = a.send(f"add two {dish['name']}")
     with Session(shop_engine) as s:
         before = (s.scalar(select(func.count()).select_from(Order)), s.scalar(select(func.count()).select_from(CartItem)))
     assert httpx.delete(f"{mcp_server.base}/api/chat/conversations/{r.conversation_id}", headers=a.headers).status_code == 204
@@ -189,7 +189,7 @@ def test_a_stated_allergy_survives_a_restart_and_still_blocks_cart_additions(mcp
     new, fake = restart(mcp_server, [call("add_to_cart", dish_id=dairy["id"], quantity=1), Say("I could not add that.")])
     try:
         b = client(new, alice)
-        r2 = b.send("add that dairy dish please", conversation_id=r1.conversation_id)
+        r2 = b.send(f"add {dairy['name']} please", conversation_id=r1.conversation_id)  # Phase 10.5.3: named (nothing was shown, so "that dish" is ambiguous)
         err = [e["data"]["error"]["code"] for e in r2.of("tool_error")]
         assert err == ["SESSION_ALLERGEN_CONFLICT"] and snapshot(shop_engine, alice.id)["items"] == []
     finally:
@@ -228,7 +228,7 @@ def test_the_stored_profile_stays_authoritative_in_a_restored_conversation(mcp_s
 def test_a_restored_conversation_cannot_place_an_order_from_an_old_preview_or_a_yes(mcp_server, genie, alice, dish, shop_engine):
     a = client(mcp_server, alice)
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=1), Say("Added."))
-    r1 = a.send("add one")
+    r1 = a.send(f"add one {dish['name']}")
     r2 = a.send("checkout", conversation_id=r1.conversation_id)
     assert r2.of("confirmation_required")
     new, fake = restart(mcp_server)
@@ -249,7 +249,7 @@ def test_a_high_value_order_needs_fresh_confirmations_after_a_restart(mcp_server
     a = client(mcp_server, alice)
     set_price(shop_engine, dish["id"], "2500.00")
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=1), Say("Added."))
-    r1 = a.send("add one")
+    r1 = a.send(f"add one {dish['name']}")
     p1 = a.send("checkout", conversation_id=r1.conversation_id)
     first = a.send("", conversation_id=r1.conversation_id, approval={"approval_id": p1.approval_id, "decision": "approve"})
     challenge = first.data("high_value_confirmation_required")["approval_id"]
@@ -306,7 +306,7 @@ def test_a_duplicate_client_message_id_never_repeats_a_cart_change_even_after_a_
 def test_a_retry_after_the_order_was_committed_does_not_create_a_second_order(mcp_server, genie, alice, dish, shop_engine):
     a = client(mcp_server, alice)
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=1), Say("Added."))
-    r1 = a.send("add one")
+    r1 = a.send(f"add one {dish['name']}")
     p = a.send("checkout", conversation_id=r1.conversation_id)
     cmid = new_message_id()
     placed = a.send("", conversation_id=r1.conversation_id, client_message_id=cmid, approval={"approval_id": p.approval_id, "decision": "approve"})
@@ -341,7 +341,7 @@ def test_a_turn_that_was_running_when_the_process_died_is_reported_interrupted_a
 def test_restoring_a_conversation_never_re_executes_its_historical_tool_calls(mcp_server, genie, alice, dish, shop_engine):
     a = client(mcp_server, alice)
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=1), Say("Added."))
-    r1 = a.send("add one")
+    r1 = a.send(f"add one {dish['name']}")
     new, fake = restart(mcp_server, [Say("Anything else?")])
     try:
         b = client(new, alice)

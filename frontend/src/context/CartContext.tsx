@@ -18,7 +18,7 @@ interface CartContextValue {
   /** Apply a cart that arrived from the server (an SSE event). Older versions are ignored. */
   applyServerCart: (cart: CartView) => void
   /** Each control resolves to null on success, or the backend's own error message (for example the diet or allergen rejection). */
-  add: (dishId: string, quantity: number) => Promise<string | null>
+  add: (dishId: string, quantity: number, conversationId?: string) => Promise<string | null>
   setQuantity: (dishId: string, quantity: number) => Promise<string | null>
   remove: (dishId: string) => Promise<string | null>
   clear: () => Promise<string | null>
@@ -82,7 +82,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<CartContextValue>(() => ({
     cart, loaded, busy, error, refresh, applyServerCart: apply,
-    add: (dishId, quantity) => mutate(() => cartApi.add(dishId, quantity)),
+    add: (dishId, quantity, conversationId) => mutate(() => cartApi.add(dishId, quantity, conversationId)),
     setQuantity: (dishId, quantity) => mutate(() => cartApi.setQuantity(dishId, quantity)),
     remove: (dishId) => mutate(() => cartApi.remove(dishId)),
     clear: () => mutate(() => cartApi.clear()),

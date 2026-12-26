@@ -219,7 +219,7 @@ test.describe('E. high-value order needs a second, distinct confirmation', () =>
     const acct = await createAccount(request, 'e')
     await signIn(page, acct)
     await script(request, { calls: [{ name: 'add_to_cart', args: { dish_id: 'D0603', quantity: 6 } }] }, { say: 'Six parathas added.' })
-    await say(page, 'six aloo parathas please')
+    await say(page, 'add six aloo parathas') // Phase 10.5.3: a bare dish request (even with a number) is discovery; adding needs an explicit instruction
     await expect(page.getByText('Six parathas added.')).toBeVisible()
     await cartPanel(page).getByRole('button', { name: /Proceed to checkout/ }).click()
     await page.getByRole('button', { name: /Approve and place order/ }).click()

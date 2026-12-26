@@ -1,5 +1,5 @@
 /** The exact Server-Sent Events of POST /api/chat (backend/app/agent/streaming.py and orchestrator.py). */
-import type { CartView, ErrorBody, Eta, OrderView } from './api'
+import type { CartView, ErrorBody, Eta, OrderView, ResultSnapshot, SearchOutcome } from './api'
 
 export interface Envelope<T extends string, D> {
   type: T
@@ -40,7 +40,7 @@ export type ChatEvent =
   | Envelope<'conversation_started', { model: string | null }>
   | Envelope<'assistant_delta', { text: string }>
   | Envelope<'tool_started', { call_id: string; name: string; arguments: Record<string, unknown>; initiated_by?: string }>
-  | Envelope<'tool_completed', { call_id: string; name: string; ok: boolean; duration_ms: number; summary: string }>
+  | Envelope<'tool_completed', { call_id: string; name: string; ok: boolean; duration_ms: number; summary: string; outcome?: SearchOutcome; snapshot?: ResultSnapshot }>
   | Envelope<'tool_error', { call_id?: string; name: string; error: ErrorBody; executed: boolean; uncertain?: boolean; expected?: boolean }>
   | Envelope<'cart_updated', { cart: CartView; source: string }>
   | Envelope<'confirmation_required', {

@@ -24,6 +24,7 @@ export const labelFor = (name: string, state: 'running' | 'done'): string => TOO
 export const ORIGIN_TEXT: Record<ToolOrigin, { label: string; hint: string }> = {
   public_mcp: { label: 'MCP tool', hint: 'One of the eight public tools served at /mcp' },
   internal: { label: 'Genie internal', hint: 'A Genie-only tool that reuses the commerce services (not a public MCP tool)' },
+  fallback: { label: 'Related search', hint: 'Run automatically by the system, with all of your limits, after the exact search found nothing' },
   checkout: { label: 'Checkout', hint: 'Run by the server after your own approval; the AI model cannot place orders' },
 }
 
@@ -39,3 +40,16 @@ export const FRIENDLY_ERRORS: Record<string, string> = {
   TURN_TIMEOUT: 'That took too long, so Genie stopped. Please check your cart and orders, then try again.',
   AGENT_ITERATION_LIMIT: 'Genie reached its step limit for one message. Please try asking in a simpler way.',
 }
+
+/**
+ * Plain wording for the cart-safety refusals (Phase 10.5.3). The server's own message for these codes is an instruction to the AI model, so the trace shows
+ * this instead; the code and the raw message stay under "Technical details".
+ */
+export const CART_REFUSALS: Record<string, string> = {
+  CART_MUTATION_NOT_AUTHORIZED: 'Cart left unchanged: you did not ask for this change',
+  CART_REFERENCE_AMBIGUOUS: 'Cart left unchanged: it was not clear which dish you meant',
+  CART_MUTATION_ALREADY_DONE: 'Not repeated: that change was already made',
+  CHECKOUT_NOT_REQUESTED: 'No order preview: you have not asked to check out',
+}
+
+export const traceErrorText = (code: string, message: string): string => CART_REFUSALS[code] ?? message

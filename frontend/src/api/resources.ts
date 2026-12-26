@@ -1,6 +1,6 @@
 /** Thin, typed wrappers over the backend routes (paths verified against backend/app/api/*). */
 import type {
-  CancelOrderResponse, CartView, ChatStatus, ConversationList, ConversationView, MenuResponse, OrderListResponse, OrderView, ProfileUpdateBody, RegisterBody,
+  CancelOrderResponse, CartView, ChatStatus, ConversationList, ConversationView, DishStatus, MenuResponse, OrderListResponse, OrderView, ProfileUpdateBody, RegisterBody,
   RestaurantSearchResponse, TokenResponse, UserProfile,
 } from '../types/api'
 import { request } from './client'
@@ -14,7 +14,9 @@ export const authApi = {
 
 export const cartApi = {
   get: (signal?: AbortSignal) => request<CartView>('/api/cart', { signal }),
-  add: (dishId: string, quantity: number) => request<CartView>('/api/cart/items', { method: 'POST', body: { dish_id: dishId, quantity } }),
+  /** `conversationId`: an Add inside a Genie chat, so the server also applies the allergies stated in that chat. */
+  add: (dishId: string, quantity: number, conversationId?: string) =>
+    request<CartView>('/api/cart/items', { method: 'POST', body: conversationId ? { dish_id: dishId, quantity, conversation_id: conversationId } : { dish_id: dishId, quantity } }),
   setQuantity: (dishId: string, quantity: number) => request<CartView>(`/api/cart/items/${encodeURIComponent(dishId)}`, { method: 'PATCH', body: { quantity } }),
   remove: (dishId: string) => request<CartView>(`/api/cart/items/${encodeURIComponent(dishId)}`, { method: 'DELETE' }),
   clear: () => request<CartView>('/api/cart', { method: 'DELETE' }),
@@ -31,6 +33,9 @@ export const restaurantsApi = {
     request<RestaurantSearchResponse>('/api/restaurants', { query, signal }),
   menu: (restaurantId: string, query: Record<string, string | number | boolean | string[] | null | undefined>, signal?: AbortSignal) =>
     request<MenuResponse>(`/api/restaurants/${encodeURIComponent(restaurantId)}/menu`, { query, signal }),
+  /** Can these dishes be ordered now? (for the historical cards of a saved chat) */
+  dishStatus: (ids: string[], excludeAllergens: string[], signal?: AbortSignal, conversationId?: string) =>
+    request<{ dishes: DishStatus[] }>('/api/restaurants/dish-status', { query: { ids: ids.join(','), exclude_allergens: excludeAllergens.length ? excludeAllergens : undefined, conversation_id: conversationId }, signal }),
 }
 
 export const chatApi = {

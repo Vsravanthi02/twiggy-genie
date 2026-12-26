@@ -116,7 +116,7 @@ def test_the_application_restart_keeps_history_and_restrictions_but_not_approval
     a = ChatClient(server, token(uid))
     fake.push(Say("Noted."), call("add_to_cart", dish_id=dish["id"], quantity=1), Say("Added."))
     r1 = a.send("I am allergic to soy")
-    a.send("add one", conversation_id=r1.conversation_id)
+    a.send(f"add one {dish['name']}", conversation_id=r1.conversation_id)
     pre = a.send("checkout", conversation_id=r1.conversation_id)
     assert pre.of("confirmation_required")
     new = McpServer(pg).start()

@@ -6,14 +6,15 @@
  *  - Order success exists in the UI only after an `order_placed` event. Nothing here ever invents a placement.
  *  - At most one approval card is active. A newer one replaces older ones; any cart change or `approval_invalidated` withdraws it.
  */
-import type { OrderView } from '../types/api'
+import type { OrderView, ResultSnapshot, SearchOutcome } from '../types/api'
 import type { ChatEvent, ConfirmationEventData, HighValueEventData, UsageData } from '../types/events'
 
 export const PUBLIC_TOOLS = ['search_restaurants', 'get_menu', 'add_to_cart', 'view_cart', 'preview_order', 'place_order', 'track_order', 'cancel_order'] as const
-export type ToolOrigin = 'public_mcp' | 'internal' | 'checkout'
+export type ToolOrigin = 'public_mcp' | 'internal' | 'checkout' | 'fallback'
 
 export function toolOrigin(name: string, initiatedBy?: string): ToolOrigin {
   if (name === 'place_order' && initiatedBy === 'user_approval') return 'checkout'
+  if (initiatedBy === 'fallback') return 'fallback'
   return (PUBLIC_TOOLS as readonly string[]).includes(name) ? 'public_mcp' : 'internal'
 }
 
@@ -27,13 +28,18 @@ export interface ToolCall {
   summary?: string
   error?: { code: string; message: string }
   uncertain?: boolean
+  /** What kind of search result this was (exact request, same-family alternative, related broadening, or nothing). Absent for older chats. */
+  outcome?: SearchOutcome
+  /** The result cards exactly as shown when this call ran (saved with the chat). Absent for older chats. */
+  snapshot?: ResultSnapshot
 }
 
 export type ApprovalStatus = 'active' | 'submitting' | 'confirmed' | 'declined' | 'invalidated' | 'expired' | 'replaced'
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string }
-  | { kind: 'assistant'; id: string; turnId: string; text: string; streaming: boolean }
+  /** `complete`: the turn finished normally, so its result cards may be shown after this text (never for an interrupted or failed turn). */
+  | { kind: 'assistant'; id: string; turnId: string; text: string; streaming: boolean; complete?: boolean }
   | { kind: 'tools'; id: string; turnId: string; calls: ToolCall[] }
   | {
       kind: 'approval'; id: string; turnId: string; stage: 'initial' | 'challenge'; approvalId: string; total: string; currency: string
@@ -144,7 +150,7 @@ function applyEvent(state: ChatState, event: ChatEvent, cartVersion: number | nu
       return upsertCall(next, turnId, call)
     }
     case 'tool_completed':
-      return updateCall(next, turnId, event.data.call_id, (c) => ({ ...c, status: 'ok', durationMs: event.data.duration_ms, summary: event.data.summary }))
+      return updateCall(next, turnId, event.data.call_id, (c) => ({ ...c, status: 'ok', durationMs: event.data.duration_ms, summary: event.data.summary, outcome: event.data.outcome, snapshot: event.data.snapshot }))
     case 'tool_error': {
       // `expected` marks a normal protocol step, not a failure (the high-value order asking for its second confirmation).
       const err = { code: event.data.error.code, message: event.data.error.message }
@@ -190,7 +196,7 @@ function applyEvent(state: ChatState, event: ChatEvent, cartVersion: number | nu
     case 'done': {
       const pendingId = event.data.pending?.approval_id
       const finished = next.items.map((it): ChatItem => {
-        if (it.kind === 'assistant' && it.turnId === turnId) return { ...it, streaming: false }
+        if (it.kind === 'assistant' && it.turnId === turnId) return { ...it, streaming: false, complete: event.data.status === 'completed' }
         if (it.kind === 'approval' && it.status === 'submitting') {
           if (pendingId === it.approvalId) return { ...it, status: 'active', submittedDecision: undefined }
           return { ...it, status: it.submittedDecision === 'reject' ? 'declined' : 'invalidated', reason: it.reason ?? 'APPROVAL_NOT_PLACED' }

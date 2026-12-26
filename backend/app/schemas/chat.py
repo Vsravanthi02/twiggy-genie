@@ -58,6 +58,8 @@ class ToolView(BaseModel):
     error_code: str | None = None
     message: str | None = None
     initiated_by: str | None = None
+    snapshot: dict | None = None  # Phase 10.5.2, additive: the result cards exactly as shown then (never re-fetched with today's profile); absent in older chats
+    outcome: dict | None = None  # Phase 10.5.1, additive: what kind of search result this was (primary, alternative, related) and why a search was empty; absent in older chats
 
 
 class TranscriptMessage(BaseModel):

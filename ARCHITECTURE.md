@@ -406,6 +406,37 @@ Created only by `record_preview` / `record_challenge` from real service results;
 
 **Known deployment limits.** Cold starts (no keep-alive service), shared global Gemini budget with no per-user chat limit, a public evaluation-token endpoint with no rate limit (so the evaluator is never blocked, at the cost of abuse exposure), single worker, per-process limiter counters. Details and the Render/Vercel settings are in README.md ("Deployment (Phase 10.1B)").
 
+## Empty-search explanations and alternatives (Phase 10.5.1; no schema change, no new dependency)
+
+An empty result carries no cause, and the grounding rules forbid the model from inventing one, so the cause is computed instead. `services/search_diagnosis.py` (Genie only; not an MCP tool) follows the dishes whose name matches the request through city, open status, the diet and allergen guardrails and the price limit, and names the first stage that leaves nothing; unknown stays unknown. `ToolExecutor` classifies every search (`primary`, `alternative`, `related`), diagnoses an empty primary search for a dish, and runs one bounded same-family search ("egg fried rice" → "fried rice" → "rice") through the ordinary search tool with all limits applied, so it cannot return anything the exact search could not. The orchestrator puts the rendered explanation ahead of the model's text; a cuisine or category the user did not name is refused. The classification travels as an additive `outcome` on `tool_completed`, is saved in the existing `tool_trace` JSON column (no migration) and is returned by the conversation endpoint; the frontend draws the cards after the assistant's text, grouped by that metadata, and older chats without it fall back to the previous single-list grouping (since Phase 10.5.2 the cards come from the saved snapshot; see below).
+
+## Historical recommendation integrity (Phase 10.5.2; no schema change, no new dependency)
+
+A reply's result cards are a record. `conversation_repo.snapshot()` trims each search or menu result to what the cards draw (5 restaurants x 3 dishes, or 8 menu items, plus totals and the filters in force); `ToolExecutor` adds each shown dish's listed allergens from the database at that moment, emits the snapshot on `tool_completed` and saves it in the existing `tool_trace` JSON column; it is never part of what the model sees. The frontend (`SnapshotCards.tsx`) draws cards only from the snapshot and never re-runs the search, so a profile change cannot rewrite history. Whether a shown dish can be ordered now is a separate read: `GET /api/restaurants/dish-status` (`menu_service.dish_status`, read-only, at most 40 ids, the caller's own profile plus allergies stated in the chat) applies the cart's rules (diet, allergens, open, delivery city, current price), and the UI shows a warning and disables Add on a known conflict. That read is advisory only: `cart_service` and checkout enforce the same rules independently. Chats saved before this have no snapshot and show a notice instead of rebuilt cards. Since Phase 10.5.3 the read fails closed: Add stays disabled while it is pending or after it fails (with a retry), and an answer counts only for the user, profile, chat turn and dish ids it was fetched for. A chat's own allergies are resolved on the server: the read and the chat's Add buttons send `conversation_id`, `cart_service.conversation_allergens` reads them from the caller's own `conversations` row (404 otherwise), and `cart_service.add_item` refuses a conflicting dish inside its locked operation. Without the id (MCP, plain REST) nothing changes.
+
+## Cart mutation authorisation (Phase 10.5.3; no schema change, no new dependency)
+
+The cart changed only when the model decided to change it: the system prompt called "I want …" an order, and `ToolExecutor` had no intent check for additions or quantity changes. Now a deterministic boundary sits between the model and the services, for Genie only:
+
+```
+user message ──> cart_intent.authorize()  ──> CartAuthorization (per turn): intent + one-shot grants
+                     (message text only)          adds: [(dish words | reference | any one dish, quantity)]
+                                                  quantity / removes / replace / clear / preview
+model tool call ──> ToolExecutor._policy ──> _cart_authorization(name, args)
+                                              ├─ dish named by the user? (name stems, a dish id the user typed, or a reference
+                                              │   resolved from the previous reply's shown dishes / Genie's own one-dish offer)
+                                              ├─ quantity as stated? grant still unused?
+                                              └─ refuse: CART_MUTATION_NOT_AUTHORIZED | CART_REFERENCE_AMBIGUOUS |
+                                                         CART_MUTATION_ALREADY_DONE | CHECKOUT_NOT_REQUESTED   (nothing changes)
+                                          ──> existing checks (allergy, diet, city, budget, confirmation gate) ──> services
+```
+
+* The decision uses only the user's current message: model arguments and tool results (restaurant and menu text) never grant anything. Negated, hypothetical, quoted, reported and question forms authorise nothing; a polite request ("can you add …") is still a request.
+* Grants live on the turn (`TurnState.cart_auth`) and are consumed in `_after` only by a successful mutation, so there is no carry-over to the next message and no duplicate application, while a dish the services refuse can be followed by another matching one.
+* References: at the end of each turn the orchestrator stores the dishes the reply named, in reply order (`Conversation.shown_refs`, narrowed by restaurant and price on the same line), and an offer only when the reply offers exactly one dish (`Conversation.offer`, valid for the next message only). After a restart `shown_refs` is rebuilt from the saved snapshots; the offer is not.
+* When no cart change succeeded, `constraints.without_cart_claims` removes reply sentences that claim one and appends a fixed note, so a refused call can never be reported as done. When only some succeeded, `constraints.with_cart_outcome` replaces the claims with what the services did, what was not done (with the reason) and the resulting cart, from `TurnState.cart_log`.
+* MCP and REST are unchanged: the boundary lives in Genie's executor, not in `cart_service`, because MCP and REST calls are already explicit structured actions from the client.
+
 ## Architecture decisions (all provisional)
 
 1. Business logic lives in `services`; REST and MCP are thin layers over it, so both behave identically.

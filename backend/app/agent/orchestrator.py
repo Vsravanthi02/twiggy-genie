@@ -19,7 +19,7 @@ import anyio.to_thread
 from datetime import datetime, timezone
 
 from app.agent import confirmation_gate as gate
-from app.agent import grounding
+from app.agent import cart_intent, grounding
 from app.agent import constraints, prompts
 from app.agent.conversation import ApprovalState, Conversation, ProcessedTurn
 from app.agent.errors import AgentError, GenieUnavailable
@@ -28,6 +28,7 @@ from app.agent.runtime import GenieRuntime
 from app.agent.streaming import EventSink, chunk_text, now_iso
 from app.agent.tool_executor import McpConnection, McpTransportError, ToolExecutor, ToolOutcome, TurnState, error_payload
 from app.agent.tool_registry import McpToolMismatch, Registry, ToolKind
+from app.services import search_diagnosis
 
 logger = logging.getLogger("twiggy.agent")
 
@@ -71,6 +72,10 @@ class GenieTurn:
             for t in self.trace:
                 if t["call_id"] == data["call_id"]:
                     t.update(status="ok", duration_ms=data.get("duration_ms"), summary=data.get("summary"), digest=self.turn.digests.get(data["call_id"], ""))
+                    if data.get("outcome"):
+                        t["outcome"] = data["outcome"]
+                    if data.get("snapshot"):
+                        t["snapshot"] = data["snapshot"]  # what the cards showed, saved so the chat is redrawn exactly as it was
         elif type_ == "tool_error":
             code = data["error"]["code"]
             hit = next((t for t in self.trace if t["call_id"] == data.get("call_id")), None) if data.get("call_id") else None
@@ -176,6 +181,9 @@ class GenieTurn:
             if u is None or a is None or a.status not in ("done", "failed"):
                 continue
             notes = [t.get("digest") for t in (a.tool_trace or []) if t.get("digest")]
+            snaps = [t["snapshot"] for t in (a.tool_trace or []) if isinstance(t, dict) and t.get("snapshot")]
+            if snaps:  # "the second one" still resolves after a restart (an offer does not: it is never revived)
+                conv.shown_refs, conv.shown_dishes = cart_intent.reference_list(a.text, snaps), cart_intent.shown_dishes(snaps)
             reply = a.text + (f"\n[Reference, results the tools returned earlier: {' | '.join(notes)[:1800]}]" if notes else "")
             turns.append([llm.user_content(u.text), llm.model_text_content(reply)])
         keep = max(1, self.rt.settings.max_history_messages // 2)
@@ -323,7 +331,7 @@ class GenieTurn:
                     final = constraints.SAFE_NO_CLAIM_TEXT
                     contents[-1] = llm.model_text_content(final)
                 bad = grounding.ungrounded(final, await grounding.get_index(rt), conv.seen_names, text)
-                cause = grounding.invents_a_cause(final, turn.search_log, [t["name"] for t in turn.metrics["tools"]])
+                cause = grounding.invents_a_cause(final, turn.search_log, [t["name"] for t in turn.metrics["tools"]], diagnosed=turn.empty_primary is not None and turn.empty_primary["diagnosis"].get("cause") in grounding.GROUNDED_CAUSES)
                 if bad or cause:
                     turn.metrics["grounding_rewrites"] = turn.metrics.get("grounding_rewrites", 0) + 1
                     if not rewritten:  # show the model its mistake once (it costs one more model request and counts toward the step limit)
@@ -332,6 +340,14 @@ class GenieTurn:
                         continue
                     final = grounding.drop_problem_sentences(final, bad, cause)  # still wrong after the rewrite: remove those sentences ourselves
                     contents[-1] = llm.model_text_content(final)
+                final = grounding.drop_safety_relaxation(final)
+                if not turn.cart_mutated:
+                    final = constraints.without_cart_claims(final, refused=turn.cart_refused)  # never "I've added it" when nothing was changed
+                elif constraints.unresolved_cart_failures(turn.cart_log):  # some changes worked and some did not: state exactly which, from the services
+                    final = constraints.with_cart_outcome(final, turn.cart_log, turn.dish_names, turn.last_cart)
+                contents[-1] = llm.model_text_content(final)
+                final = self._with_explanation(final)
+                contents[-1] = llm.model_text_content(final)  # what the user was told is also what the model remembers
                 self._say(final)
                 break
             responses, boundary_payload = await self._run_calls(executor, result.function_calls)
@@ -353,6 +369,26 @@ class GenieTurn:
         ts = now_iso()
         conv.note("user", text, turn.id, ts)
         conv.note("assistant", final or "", turn.id, ts)
+        self._remember_shown(final or "")
+
+    def _remember_shown(self, reply: str) -> None:
+        """What "the second one", "it" and a "yes" will refer to in the NEXT message: the dishes this reply showed (in the order it named them), and an offer
+        to add one specific dish. Only server data and Genie's own final text are used; the offer is valid for one message only."""
+        conv = self.conv
+        snaps = [t["snapshot"] for t in self.trace if t.get("snapshot")]
+        if snaps:
+            conv.shown_refs = cart_intent.reference_list(reply, snaps)
+            conv.shown_dishes = cart_intent.shown_dishes(snaps)
+        offer = cart_intent.detect_offer(reply, snaps, conv.shown_dishes)
+        conv.offer = {**offer, "turn": self.turn.number} if offer else None
+
+    def _with_explanation(self, model_text: str) -> str:
+        """After an empty exact search for a dish, the reason (decided from the data, never by the model) and the alternatives notice come FIRST in the reply, then the model's own text."""
+        empty = self.turn.empty_primary
+        if empty is None:
+            return model_text
+        lead = search_diagnosis.lead_text(empty["diagnosis"], related_total=empty.get("related_total"), related_term=empty.get("related_term"), city=empty.get("city"))
+        return f"{lead}\n\n{model_text}" if lead and model_text else (lead or model_text)
 
     @staticmethod
     def _ends_with_model_text(contents: list, llm) -> bool:

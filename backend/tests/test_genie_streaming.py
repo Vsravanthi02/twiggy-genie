@@ -68,7 +68,7 @@ def test_events_share_one_envelope_with_increasing_sequence_numbers(chat, genie)
 
 def test_events_arrive_in_the_order_things_actually_happened(chat, genie, dish):
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=1), Say("Added it."))
-    r = chat.send("add one")
+    r = chat.send(f"add one {dish['name']}")
     t = r.types
     assert t[0] == "conversation_started" and t[-2:] == ["usage", "done"]
     assert t.index("tool_started") < t.index("tool_completed") < t.index("cart_updated") < t.index("assistant_delta") < t.index("usage")
@@ -101,7 +101,7 @@ def test_tool_events_describe_real_calls_with_real_durations_and_no_hidden_reaso
 
 def test_the_structured_cart_event_is_enough_to_render_a_live_cart(chat, genie, dish):
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=2), Say("ok"))
-    cart = chat.send("two please").of("cart_updated")[-1]["data"]["cart"]
+    cart = chat.send(f"add two {dish['name']} please").of("cart_updated")[-1]["data"]["cart"]
     assert {"cart_id", "version", "restaurant", "items", "item_count", "total", "budget", "high_value", "high_value_threshold", "ready_for_checkout"} <= set(cart)
     line = cart["items"][0]
     assert {"dish_id", "name", "unit_price", "quantity", "line_total"} <= set(line) and line["quantity"] == 2
@@ -187,13 +187,13 @@ def test_a_client_that_leaves_during_a_read_only_turn_stops_the_work_and_the_tur
     genie.push(slow, Say("never needed"))
     mid = new_message_id()
     with httpx.Client(timeout=30) as http:
-        with http.stream("POST", f"{mcp_server.base}/api/chat", json={"message": "add one", "client_message_id": mid}, headers=chat.headers) as response:
+        with http.stream("POST", f"{mcp_server.base}/api/chat", json={"message": f"add one {dish['name']}", "client_message_id": mid}, headers=chat.headers) as response:
             next(response.iter_bytes())  # the first event, then the client disconnects
     time.sleep(3.0)
     from tests.test_mcp_commerce import snapshot
 
     assert snapshot(shop_engine, user.id)["cart"] is None  # the queued mutation was NOT started for a client that had gone
-    replay = chat.send("add one", client_message_id=mid)
+    replay = chat.send(f"add one {dish['name']}", client_message_id=mid)
     assert replay.status_code == 200 and replay.done["status"] == "cancelled" and not replay.of("cart_updated")
     cid = replay.conversation_id
     genie.push(Say("fine"))
@@ -261,7 +261,7 @@ def test_a_failing_model_never_causes_a_commerce_mutation_to_be_repeated(mcp_ser
 
     use_limiter(mcp_server)
     genie.push(call("add_to_cart", dish_id=dish["id"], quantity=1), ProviderUnavailable(), ProviderUnavailable(), ProviderUnavailable())
-    chat.send("add one")
+    chat.send(f"add one {dish['name']}")
     assert snapshot(shop_engine, user.id)["items"] == [(dish["id"], 1)]  # added exactly once despite three failed model calls
 
 

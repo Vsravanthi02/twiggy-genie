@@ -47,11 +47,11 @@ export function conversationToItems(view: ConversationView): ChatItem[] {
         kind: 'tools', id: `t-${key}`, turnId: m.turn_id,
         calls: m.tools.map((t, n): ToolCall => ({
           id: `${key}-${n}`, name: t.name, args: t.arguments, status: t.status, origin: toolOrigin(t.name, t.initiated_by ?? undefined), durationMs: t.duration_ms ?? undefined,
-          summary: t.summary ?? undefined, error: t.error_code ? { code: t.error_code, message: t.message ?? t.error_code } : undefined,
+          summary: t.summary ?? undefined, error: t.error_code ? { code: t.error_code, message: t.message ?? t.error_code } : undefined, outcome: t.outcome ?? undefined, snapshot: t.snapshot ?? undefined,
         })),
       })
     }
-    if (m.text) items.push({ kind: 'assistant', id: `a-${key}`, turnId: m.turn_id, text: m.text, streaming: false })
+    if (m.text) items.push({ kind: 'assistant', id: `a-${key}`, turnId: m.turn_id, text: m.text, streaming: false, complete: m.status === 'done' })
   })
   // Old order previews appear above ONLY as text: no approval button is ever rebuilt from history. A live approval card exists only if the server still
   // holds that approval (same process, not restarted); after a restart the server says the preview is no longer valid.

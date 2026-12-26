@@ -11,6 +11,8 @@ class AddItemRequest(BaseModel):
 
     dish_id: str = Field(min_length=1, max_length=16)
     quantity: StrictInt
+    # Optional (Phase 10.5.3): an Add button inside a Genie chat sends its conversation so that chat's stated allergies apply as well.
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class UpdateQuantityRequest(BaseModel):

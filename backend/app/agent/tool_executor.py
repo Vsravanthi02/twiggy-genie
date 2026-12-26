@@ -6,6 +6,7 @@ the official MCP client with the USER's own token; a few Genie-only cart/order t
 (authoritative events, approval-state updates, boundaries). Mutations are executed one at a time, in order, and are NEVER retried.
 """
 import json
+import re
 import time
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
@@ -21,12 +22,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.agent import confirmation_gate as gate
-from app.agent import constraints, conversation_repo, grounding
+from app.agent import cart_intent, constraints, conversation_repo, grounding
 from app.agent.conversation import Conversation
 from app.agent.llm_client import LlmFunctionCall
 from app.agent.tool_registry import Registry, ToolKind, ToolSpec
 from app.models import Dish
-from app.services import cart_service, order_service
+from app.services import cart_service, order_service, search_diagnosis
+from app.services.food_taxonomy import CATEGORY_ALIASES
+from app.services.restaurant_service import load_user
 from app.services.errors import CommerceError
 
 MCP_BASE = "http://127.0.0.1:8000"  # never contacted: requests go through an in-process ASGI transport (see McpConnection)
@@ -34,10 +37,11 @@ MCP_CALL_TIMEOUT = timedelta(seconds=30)
 MAX_RESULT_CHARS = 14000
 MAX_SEARCHES_PER_TURN = 3  # one targeted search plus at most two bounded alternatives
 MAX_MENUS_PER_TURN = 2
-EMPTY_SEARCH_NOTE = ("No restaurant matched these filters, and nothing here says WHY: never claim the cause (allergy, diet, budget, city); say \"no dishes matched your current "
-                     "filters\". If you try ONE alternative (a different dish name, or a cuisine from applied.available_cuisines in the SAME food family), keep the same diet, "
-                     "allergen, city and price limits; do not drop them. Then answer using only dishes and restaurants a tool returned: say what was searched, that nothing "
-                     "matched, offer verified alternatives, or ask whether to broaden the search. Never name a dish or restaurant no tool returned.")
+EMPTY_SEARCH_NOTE = ("No restaurant matched these filters. `diagnosis` (when present) is the system's own grounded reason, and the system will state it to the user BEFORE your reply: "
+                     "do not restate or add to the reason, and never claim a cause that `diagnosis` does not give. When `related_results` has restaurants they are verified alternatives of the same "
+                     "dish family that keep every limit: say briefly that they are alternatives (not exact matches) and name at most three of them. When it has none, ask ONE short question "
+                     "about broadening the search (for example another cuisine) and do not search again for a cuisine the user did not ask for. Any search you run yourself must keep the same diet, allergen, city and price limits. "
+                     "Never suggest changing an allergy or diet setting. Never name a dish or restaurant no tool returned.")
 
 
 def error_payload(code: str, message: str, **details) -> dict:
@@ -125,7 +129,14 @@ class TurnState:
     menus: int = 0
     search_log: list[dict] = field(default_factory=list)  # what the searches really returned (used for an honest wrap-up)
     digests: dict[str, str] = field(default_factory=dict)  # call id -> short text digest of the result, saved so a restored chat keeps the ids it needs
+    zero_search: bool = False  # a primary search found nothing: later broadening needs the user's say-so
+    empty_primary: dict | None = None  # grounded facts about that empty search and the related search that followed it
     stop_reason: str | None = None
+    cart_auth: "cart_intent.CartAuthorization | None" = None  # what THIS user message authorises (decided once, from the user's text only)
+    cart_grant: Any = None  # the grant a cart call in flight would use; consumed only if the call succeeds
+    cart_refused: bool = False  # a cart change the user did not ask for was refused in this turn
+    cart_log: list[dict] = field(default_factory=list)  # every Genie cart call this turn, in order: tool, dish ids, quantity, ok, error code
+    dish_names: dict[str, str] = field(default_factory=dict)  # names of the dishes those calls touched (from the services, never from the model)
     metrics: dict = field(default_factory=lambda: {"tools": [], "confirmation_gate_rejections": 0})
 
 
@@ -138,12 +149,16 @@ class ToolOutcome:
     duration_ms: int = 0
     boundary: bool = False  # a confirmation was created: nothing else may run this turn and Genie must stop
     uncertain: bool = False
+    meta: dict | None = None  # display-safe metadata about a search (role, total, diagnosis); sent with tool_completed and saved in the trace
+    extra: dict = field(default_factory=dict)  # grounded additions shown to the model (diagnosis, related_results)
+    snapshot: dict | None = None  # Phase 10.5.2: what the result cards show, saved with the reply (never shown to the model)
 
     def for_model(self) -> dict:
         if not self.ok:
             return {"ok": False, "error": self.payload}
         result = shrink(self.payload)
         if self.name == "search_restaurants" and isinstance(result, dict) and result.get("total") == 0:
+            result.update(self.extra)
             result["note"] = EMPTY_SEARCH_NOTE
         return {"ok": True, "result": result}
 
@@ -203,6 +218,16 @@ class ToolExecutor:
 
     # ------------------------------------------------------------------------------------------------ entry point
     async def execute(self, call: LlmFunctionCall) -> ToolOutcome:
+        outcome = await self._execute(call)
+        spec = self.registry.specs.get(call.name)
+        if spec is not None and spec.kind is ToolKind.CART_MUTATION:  # what really happened, for an honest reply when only part of it worked
+            args = call.args if isinstance(call.args, dict) else {}
+            self.turn.cart_log.append({"tool": call.name, "dish": args.get("dish_id") or args.get("old_dish_id"), "new": args.get("new_dish_id"),
+                                       "quantity": args.get("quantity"), "ok": outcome.ok,
+                                       "code": None if outcome.ok else (outcome.payload or {}).get("code") if isinstance(outcome.payload, dict) else "UNKNOWN"})
+        return outcome
+
+    async def _execute(self, call: LlmFunctionCall) -> ToolOutcome:
         name, turn = call.name, self.turn
         spec = self.registry.specs.get(name)
         if spec is None:
@@ -237,7 +262,13 @@ class ToolExecutor:
         ms = int((time.monotonic() - started) * 1000)
         outcome = ToolOutcome(name, ok, payload, spec.kind, ms, uncertain=uncertain)
         turn.metrics["tools"].append({"name": name, "ok": ok, "ms": ms})
+        if ok and name == "search_restaurants":
+            await self._classify_search(args, outcome)
+        if ok:
+            outcome.snapshot = await self._snapshot(name, payload)
         self._after(spec, args, outcome, call)
+        if ok and name == "search_restaurants" and outcome.meta and outcome.meta.get("total") == 0 and outcome.meta.get("role") == "primary":
+            await self._related_search(args, outcome)
         return outcome
 
     def _reject(self, name: str, spec: ToolSpec | None, code: str, message: str, **details) -> ToolOutcome:
@@ -248,7 +279,13 @@ class ToolExecutor:
     # ------------------------------------------------------------------------------------------------ policy
     async def _policy(self, spec: ToolSpec, args: dict) -> dict | None:
         name, conv, text = spec.name, self.conv, self.turn.user_text
-        if name in constraints.INTENT_PATTERNS and not constraints.has_intent(name, text):
+        if spec.kind is ToolKind.CART_MUTATION or name == "preview_order":
+            refusal = await self._cart_authorization(name, args)
+            if refusal is not None:
+                if spec.kind is ToolKind.CART_MUTATION:
+                    self.turn.cart_refused = True
+                return refusal
+        elif name in constraints.INTENT_PATTERNS and not constraints.has_intent(name, text):
             return error_payload("USER_INTENT_NOT_CLEAR", f"{name} needs the user to have clearly asked for it in their current message. Ask the user first.")
         if name == "cancel_order":
             order_id = args["order_id"]
@@ -265,6 +302,182 @@ class ToolExecutor:
         if name == "preview_order":
             return await self.cart_constraint_problem()
         return None
+
+    # ------------------------------------------------------------------------------------------------ cart authorisation (Phase 10.5.3)
+    def authorization(self) -> "cart_intent.CartAuthorization":
+        turn, conv = self.turn, self.conv
+        if turn.cart_auth is None:
+            offer = conv.offer
+            offer_valid = bool(offer) and offer.get("turn") == turn.number - 1 and conv.pending is None
+            turn.cart_auth = cart_intent.authorize(turn.user_text, offer_valid=offer_valid)
+        return turn.cart_auth
+
+    def _refs(self, target: "cart_intent.Target") -> tuple[str, set[str]]:
+        """Resolve a reference ("it", "the second one", "the dish I offered") to dish ids: ("ok", ids) or ("ambiguous", set())."""
+        conv, ref = self.conv, target.ref
+        offer = conv.offer if conv.offer and conv.offer.get("turn") == self.turn.number - 1 else None
+        if ref in ("offer", "it") and offer is not None:
+            return ("ok", set(offer["dish_ids"])) if not offer.get("ambiguous") and offer["dish_ids"] else ("ambiguous", set())
+        if ref == "it" and conv.last_cart_dish and conv.last_cart_turn == self.turn.number - 1:
+            return "ok", {conv.last_cart_dish}  # "add one more" right after Genie changed the cart: that dish
+        if ref == "it":
+            entries = conv.shown_refs
+            return ("ok", set(entries[0])) if len(entries) == 1 and len(entries[0]) == 1 else ("ambiguous", set())
+        if ref and ref.lstrip("-").isdigit():
+            k, entries = int(ref), conv.shown_refs
+            entry = entries[k - 1] if 0 < k <= len(entries) else entries[-1] if k == -1 and entries else None
+            return ("ok", set(entry)) if entry and len(entry) == 1 else ("ambiguous", set())
+        return "ambiguous", set()
+
+    def _dish_matches(self, target: "cart_intent.Target", dish_id: str, dish_name: str | None) -> str:
+        """"yes", "no" or "ambiguous": may this target's action touch this dish?"""
+        if target.any_dish:
+            return "yes"
+        if dish_id and re.search(rf"\b{re.escape(dish_id.lower())}\b", self.turn.user_text.lower()):
+            return "yes"  # the user typed this dish id themselves
+        if target.ref is not None:
+            status, ids = self._refs(target)
+            if status != "ok":
+                return "ambiguous"
+            if dish_id not in ids:
+                return "no"
+            if target.stems and not (dish_name and set(target.stems) <= cart_intent.name_stems(dish_name)):
+                return "no"  # "egg fried rice please" accepts the offer only if the offered dish IS egg fried rice
+            return "yes"
+        if dish_name is None:
+            return "no"
+        have = cart_intent.name_stems(dish_name)
+        if set(target.stems) <= have or any(alt and set(alt) <= have for alt in target.alternatives):
+            return "yes"
+        return "no"
+
+    def _cart_line_matches(self, target: "cart_intent.Target", dish_id: str, cart: dict) -> str:
+        """The same for a dish already in the cart ("remove the dosa", "make it two"): "it" is the only line, or the dish Genie last changed."""
+        lines = cart.get("items") or []
+        line = next((i for i in lines if i["dish_id"] == dish_id), None)
+        if line is None:
+            return "yes"  # not in the cart: the service answers CART_ITEM_NOT_FOUND and nothing changes
+        if target.ref and target.ref.lstrip("-").isdigit() and not self.conv.shown_refs:
+            k = int(target.ref)  # nothing was shown in this chat: "the first one" is the cart's first line
+            pick = lines[k - 1] if 0 < k <= len(lines) else lines[-1] if k == -1 else None
+            return "ambiguous" if pick is None else ("yes" if pick["dish_id"] == dish_id else "no")
+        if target.ref == "it" and not (self.conv.offer and self.conv.offer.get("turn") == self.turn.number - 1):
+            if len(lines) == 1:
+                return "yes" if lines[0]["dish_id"] == dish_id else "no"
+            last = self.conv.last_cart_dish
+            if last and any(i["dish_id"] == last for i in lines):
+                return "yes" if last == dish_id else "no"
+            return "ambiguous"
+        if target.stems and line is None:
+            return "no"
+        return self._dish_matches(target, dish_id, line["name"] if line else None)
+
+    async def _cart_authorization(self, name: str, args: dict) -> dict | None:
+        """Fail-closed boundary for every Genie cart change and for a preview: allowed only if the user's CURRENT message asked for it, and only for the dish
+        and quantity it named. Model arguments can never grant anything; tool data never reaches this decision."""
+        auth, turn = self.authorization(), self.turn
+        turn.cart_grant = None
+        if name == "preview_order":
+            if auth.preview:  # "order/get me/prepare ..." or a checkout request; "pick X and add it to my cart" did not ask for a preview
+                return None
+            return error_payload("CHECKOUT_NOT_REQUESTED", "No preview: the user has not asked to check out or order in this message. Answer them, and ask whether they want to check out.",
+                                 intent=auth.intent)
+        not_asked = ("CART_MUTATION_NOT_AUTHORIZED", "Cart not changed: in this message the user did not ask to change the cart (" + auth.reason + "). "
+                     "Show what you found and ask whether they want it added. Do not say anything was added or changed.")
+        new_id = args.get("dish_id") if name == "add_to_cart" else args.get("new_dish_id") if name == "replace_item" else None
+        cart, dishes = await self._read([new_id] if new_id else [])
+        dish_name = dishes.get(new_id, {}).get("name") if new_id else None
+        turn.dish_names.update({i["dish_id"]: i["name"] for i in cart.get("items") or [] if i.get("name")})
+        turn.dish_names.update({k: v["name"] for k, v in dishes.items() if v.get("name")})
+        if name == "add_to_cart":
+            if not auth.adds:
+                return error_payload(*not_asked, intent=auth.intent)
+            quantity = args.get("quantity", 1)
+            verdicts = [(g, self._dish_matches(g.target, new_id, dish_name)) for g in auth.adds]
+            fresh = [(g, v) for g, v in verdicts if not g.used]
+            for g, v in fresh:
+                if v == "yes" and quantity == (g.quantity or 1):
+                    turn.cart_grant = g
+                    return None
+            if any(v == "ambiguous" for _, v in fresh):
+                return error_payload("CART_REFERENCE_AMBIGUOUS", "Cart not changed: it is not clear which dish the user means. Ask ONE short question naming the options; change nothing until they answer.")
+            hit = next((g for g, v in fresh if v == "yes"), None)
+            if hit is not None:
+                return error_payload("CART_MUTATION_NOT_AUTHORIZED", f"Cart not changed: the user asked for quantity {hit.quantity or 1}, not {quantity}. Use exactly the quantity the user gave, or ask.",
+                                     intent=auth.intent, quantity_requested=hit.quantity or 1)
+            if any(v == "yes" for g, v in verdicts if g.used):
+                return error_payload("CART_MUTATION_ALREADY_DONE", "Cart not changed again: this addition was already made in this message. Do not repeat it.")
+            asked = " and ".join(g.target.describe() for g in auth.adds)
+            return error_payload("CART_MUTATION_NOT_AUTHORIZED", f"Cart not changed: the user asked for {asked}, and {dish_name or 'that dish'} is not what they asked for. Never substitute "
+                                 "a different dish: show it as an option and ask the user first.", intent=auth.intent)
+        if name == "set_item_quantity":
+            if auth.quantity is None or auth.quantity_used:
+                return error_payload(*not_asked, intent=auth.intent) if auth.quantity is None else error_payload("CART_MUTATION_ALREADY_DONE", "Cart not changed again: the quantity was already set in this message.")
+            target, n = auth.quantity
+            verdict = self._cart_line_matches(target, args["dish_id"], cart)
+            if verdict == "ambiguous":
+                return error_payload("CART_REFERENCE_AMBIGUOUS", "Cart not changed: it is not clear which item the user means. Ask which dish; change nothing until they answer.")
+            if verdict != "yes" or args["quantity"] != n:
+                return error_payload("CART_MUTATION_NOT_AUTHORIZED", f"Cart not changed: the user asked to set {target.describe()} to {n}. Use exactly that item and quantity, or ask.", intent=auth.intent)
+            turn.cart_grant = "quantity"
+            return None
+        if name == "remove_item":
+            for entry in auth.removes:
+                if entry[1]:
+                    continue
+                verdict = self._cart_line_matches(entry[0], args["dish_id"], cart)
+                if verdict == "ambiguous":
+                    return error_payload("CART_REFERENCE_AMBIGUOUS", "Cart not changed: it is not clear which item the user wants removed. Ask which one; change nothing until they answer.")
+                if verdict == "yes":
+                    turn.cart_grant = entry
+                    return None
+            return error_payload(*not_asked, intent=auth.intent) if not auth.removes else error_payload(
+                "CART_MUTATION_NOT_AUTHORIZED", "Cart not changed: that is not the item the user asked to remove. Ask which item they mean.", intent=auth.intent)
+        if name == "replace_item":
+            if auth.replace is None or auth.replace[3]:
+                return error_payload(*not_asked, intent=auth.intent)
+            old, new, qty, _ = auth.replace
+            line = next((i for i in cart.get("items") or [] if i["dish_id"] == args["old_dish_id"]), None)
+            v_old = self._cart_line_matches(old, args["old_dish_id"], cart)
+            if new.ref == "other":
+                shown = [e for e in self.conv.shown_refs if len(e) == 1 and e[0] != args["old_dish_id"]]
+                v_new = ("yes" if shown[0][0] == new_id else "no") if len(shown) == 1 else "ambiguous"
+            else:
+                v_new = self._dish_matches(new, new_id, dish_name)
+            if "ambiguous" in (v_old, v_new):
+                return error_payload("CART_REFERENCE_AMBIGUOUS", "Cart not changed: it is not clear which dishes the user means. Ask; change nothing until they answer.")
+            wanted = qty if qty is not None else (line["quantity"] if line else None)
+            if v_old != "yes" or v_new != "yes" or (args.get("quantity") is not None and wanted is not None and args["quantity"] != wanted):
+                return error_payload("CART_MUTATION_NOT_AUTHORIZED", f"Cart not changed: the user asked to replace {old.describe()} with {new.describe()}. Use exactly those dishes, or ask.", intent=auth.intent)
+            turn.cart_grant = "replace"
+            return None
+        if name == "clear_cart":
+            if not auth.clear:
+                return error_payload(*not_asked, intent=auth.intent)
+            if auth.clear_used:
+                return error_payload("CART_MUTATION_ALREADY_DONE", "The cart was already cleared in this message.")
+            turn.cart_grant = "clear"
+            return None
+        return error_payload(*not_asked, intent=auth.intent)
+
+    def _consume_grant(self, name: str, args: dict) -> None:
+        """A grant is used up only by a cart change that SUCCEEDED (a dish the backend refused can be followed by another compatible choice)."""
+        auth, grant, conv = self.turn.cart_auth, self.turn.cart_grant, self.conv
+        self.turn.cart_grant = None
+        if auth is None or grant is None:
+            return
+        if isinstance(grant, cart_intent.AddGrant):
+            grant.used = True
+        elif grant == "quantity":
+            auth.quantity_used = True
+        elif grant == "replace" and auth.replace is not None:
+            auth.replace[3] = True
+        elif grant == "clear":
+            auth.clear_used = True
+        elif isinstance(grant, list):
+            grant[1] = True
+        conv.last_cart_turn = self.turn.number
+        conv.last_cart_dish = args.get("dish_id") if name in ("add_to_cart", "set_item_quantity") else args.get("new_dish_id") if name == "replace_item" else conv.last_cart_dish
 
     def _with_session_filters(self, name: str, args: dict) -> dict:
         """What the user stated in this conversation is applied to EVERY search and menu call, whatever the model passed, so it cannot be lost
@@ -291,6 +504,9 @@ class ToolExecutor:
         if name not in ("search_restaurants", "get_menu"):
             return None
         key = name + json.dumps({k: v for k, v in args.items() if k not in ("limit", "sort")}, sort_keys=True, default=str)
+        if name == "search_restaurants" and turn.zero_search and self._broadens_without_asking(args):
+            return error_payload("BROADENING_NEEDS_USER", "The exact search found nothing. Do not switch to a wider cuisine or category the user did not ask for: tell the user what was "
+                                 "found (or not), and ask whether they want you to broaden the search.")
         if key in turn.seen_reads:
             return error_payload("DUPLICATE_CALL", "You already ran this exact call in this message; its result is above. Use it, or answer the user now.")
         if name == "search_restaurants" and turn.searches >= MAX_SEARCHES_PER_TURN:
@@ -307,6 +523,118 @@ class ToolExecutor:
         else:
             turn.menus += 1
         return None
+
+    def _broadens_without_asking(self, args: dict) -> bool:
+        """After an empty exact search, a cuisine or category the user never mentioned is a broadening that needs their say-so."""
+        turn_text = self.turn.user_text.lower()
+        cuisine = (args.get("cuisine") or "").strip().lower()
+        if cuisine and cuisine not in turn_text:
+            return True
+        term = " ".join((args.get("dish") or "").lower().split())
+        return bool(term) and term in CATEGORY_ALIASES and term not in turn_text
+
+    async def _snapshot(self, name: str, data: dict) -> dict | None:
+        """The saved cards for this result. Search results do not list allergens, so the dishes' allergens AS THEY ARE NOW (at the time of the reply) are
+        added, so the record shows what the card was based on. Best effort: a failed lookup leaves the allergens out, never the card."""
+        snap = conversation_repo.snapshot(name, data)
+        if not snap or snap.get("kind") != "search":
+            return snap
+        dishes = [d for r in snap["results"] for d in r.get("matching_dishes", []) if isinstance(d, dict) and "allergens" not in d]
+        ids = sorted({d.get("dish_id") for d in dishes if d.get("dish_id")})
+        if not ids:
+            return snap
+        factory = self._factory()
+
+        def work():
+            with factory() as db:
+                return {i: list(a or []) for i, a in db.execute(select(Dish.id, Dish.allergens).where(Dish.id.in_(ids)))}
+
+        try:
+            found = await anyio.to_thread.run_sync(work)
+        except Exception:  # noqa: BLE001 - the allergen list is a detail of the record, never a reason to lose it
+            return snap
+        for d in dishes:
+            if d.get("dish_id") in found:
+                d["allergens"] = found[d["dish_id"]]
+        return snap
+
+    async def _classify_search(self, args: dict, outcome: ToolOutcome) -> None:
+        """Say what kind of result this search is (exact request, same-family alternative, related broadening, nothing) and, for an empty search for a specific dish,
+        decide WHY from the data. Metadata only: it changes nothing the search returned."""
+        turn, data = self.turn, outcome.payload
+        total = int(data.get("total", 0) or 0)
+        applied = data.get("applied") or {}
+        dish = (args.get("dish") or "").strip()
+        role = "related" if (turn.zero_search and total > 0) else "primary"
+        outcome.meta = {"role": role, "total": total, "requested": dish or None}
+        if total > 0 or role != "primary":
+            return
+        turn.zero_search = True
+        if not dish or applied.get("dish_category"):
+            return  # a category or restaurant-name search names no dish to explain
+        factory = self._factory()
+        conv = self.conv
+        city = applied.get("city") or ""
+        max_price = args.get("max_dish_price")
+
+        def work():
+            with factory() as db:
+                return search_diagnosis.diagnose(db, load_user(db, conv.user_id), dish=dish, city=city, session_allergens=set(conv.session_allergens),
+                                                 request_diet=constraints.stricter_diet(args.get("diet"), conv.request_diet), max_price=max_price)
+
+        try:
+            diag = await anyio.to_thread.run_sync(work)
+        except Exception:  # noqa: BLE001 - an explanation is a courtesy: a failure here must never fail the search
+            return
+        outcome.meta["diagnosis"] = diag
+        outcome.extra["diagnosis"] = diag
+        turn.empty_primary = {"diagnosis": diag, "city": city, "related_total": None, "related_term": None}
+
+    async def _related_search(self, args: dict, outcome: ToolOutcome) -> None:
+        """ONE bounded, same-family search after an empty exact search for a dish ("egg fried rice" -> "fried rice" -> "rice"). It runs through the same public search
+        tool with the very same limits (profile and chat diet and allergens, budget, city), so it can never return anything the exact search could not. It is added to
+        the step budget like any search and recorded in the trace as its own step; the model is shown its result in the same response."""
+        turn, empty = self.turn, self.turn.empty_primary
+        if empty is None:
+            return
+        diag = empty["diagnosis"]
+        for term in search_diagnosis.related_terms(args.get("dish")):
+            relaxed = {**args, "dish": term}
+            key = "search_restaurants" + json.dumps({k: v for k, v in relaxed.items() if k not in ("limit", "sort")}, sort_keys=True, default=str)
+            if key in turn.seen_reads or turn.tool_calls >= turn.max_tool_calls or turn.searches >= MAX_SEARCHES_PER_TURN:
+                return
+            turn.seen_reads.add(key)
+            turn.searches += 1
+            turn.tool_calls += 1
+            call_id = f"related-{turn.id}-{turn.tool_calls}"
+            turn.emit("tool_started", call_id=call_id, name="search_restaurants", arguments=relaxed, initiated_by="fallback")
+            started = time.monotonic()
+            spec = self.registry.specs.get("search_restaurants")
+            ok, data, _ = await self._run(spec, relaxed) if spec is not None else (False, {}, False)  # the same path as every other executed tool
+            is_error = not ok
+            ms = int((time.monotonic() - started) * 1000)
+            turn.metrics["tools"].append({"name": "search_restaurants", "ok": not is_error, "ms": ms, "fallback": True})
+            if is_error:
+                turn.emit("tool_error", call_id=call_id, name="search_restaurants", error=error_payload("TOOL_UNAVAILABLE", "The related search could not be completed."), executed=True)
+                return
+            total = int(data.get("total", 0) or 0)
+            meta = {"role": "alternative", "total": total, "requested": args.get("dish"), "relaxed_to": term,
+                    "label": search_diagnosis.alternative_label(diag, term) if total else None}
+            turn.digests[call_id] = conversation_repo.digest("search_restaurants", data)
+            turn.emit("tool_completed", call_id=call_id, name="search_restaurants", ok=True, duration_ms=ms, summary=summarize("search_restaurants", data), outcome=meta,
+                      snapshot=await self._snapshot("search_restaurants", data))
+            empty["related_term"] = term
+            empty["related_total"] = total
+            if total > 0:
+                grounding.collect_names(data, self.conv.seen_names)
+                self.conv.known_restaurant_ids.update(r["restaurant_id"] for r in data.get("results", []))
+                turn.search_log.append({"args": relaxed, "role": "alternative", "total": total, "applied": data.get("applied", {}), "results": [
+                    {"name": r["name"], "dishes": [{"name": d["name"], "price": d["price"], "veg_type": d["veg_type"]} for d in r.get("matching_dishes", [])[:3]]}
+                    for r in data.get("results", [])[:3]]})
+                outcome.extra["related_results"] = {"searched_dish": term, "total": total, "results": data.get("results", [])[:5]}
+                return
+        if empty.get("related_term"):
+            outcome.extra["related_results"] = {"searched_dish": empty["related_term"], "total": 0, "results": []}
 
     async def _read(self, dish_ids: list[str]) -> tuple[dict, dict]:
         user_id = self.conv.user_id
@@ -423,9 +751,12 @@ class ToolExecutor:
             return
         data = outcome.payload
         turn.digests[call_id] = conversation_repo.digest(name, data)  # before the event, so the saved trace can carry it
-        turn.emit("tool_completed", call_id=call_id, name=name, ok=True, duration_ms=outcome.duration_ms, summary=summarize(name, outcome.payload))
+        snap = outcome.snapshot
+        turn.emit("tool_completed", call_id=call_id, name=name, ok=True, duration_ms=outcome.duration_ms, summary=summarize(name, outcome.payload),
+                  **({"outcome": outcome.meta} if outcome.meta else {}), **({"snapshot": snap} if snap else {}))
         grounding.collect_names(data, conv.seen_names)
         if spec.kind is ToolKind.CART_MUTATION:
+            self._consume_grant(name, args)
             if gate.invalidate(conv, "CART_CHANGED"):
                 turn.emit("approval_invalidated", reason="CART_CHANGED")
             turn.cart_mutated, turn.last_cart = True, data
@@ -443,7 +774,7 @@ class ToolExecutor:
                       delivery_city=data.get("delivery_city"), delivery_address=data.get("delivery_address"))
         elif name == "search_restaurants":
             conv.known_restaurant_ids.update(r["restaurant_id"] for r in data.get("results", []))
-            turn.search_log.append({"args": args, "total": data.get("total", 0), "applied": data.get("applied", {}), "results": [
+            turn.search_log.append({"args": args, "role": (outcome.meta or {}).get("role"), "total": data.get("total", 0), "applied": data.get("applied", {}), "results": [
                 {"name": r["name"], "dishes": [{"name": d["name"], "price": d["price"], "veg_type": d["veg_type"]} for d in r.get("matching_dishes", [])[:3]]}
                 for r in data.get("results", [])[:3]]})
         elif name == "track_order":

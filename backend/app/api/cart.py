@@ -18,7 +18,7 @@ def view_cart(user: User = Depends(get_current_user), db: Session = Depends(get_
 
 @router.post("/items", response_model=CartView)
 def add_item(body: AddItemRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> CartView:
-    return cart_service.add_item(db, user.id, body.dish_id, body.quantity)
+    return cart_service.add_item(db, user.id, body.dish_id, body.quantity, conversation_id=body.conversation_id)
 
 
 @router.patch("/items/{dish_id}", response_model=CartView)

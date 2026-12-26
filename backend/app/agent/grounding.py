@@ -73,10 +73,13 @@ def ungrounded(text: str, index: NameIndex, seen: set[str], user_text: str) -> l
     return [n for n in mentioned(text, index) if n.lower() not in seen_blob and n.lower() not in user]
 
 
-def invents_a_cause(text: str, search_log: list[dict], tools_ran: list[str]) -> bool:
-    """True when every search this turn was empty (and nothing else produced results) and the reply nevertheless blames allergy / diet / budget."""
+GROUNDED_CAUSES = {"restriction", "budget"}  # causes the search diagnosis can prove from the data; the model may then mention them
+
+
+def invents_a_cause(text: str, search_log: list[dict], tools_ran: list[str], diagnosed: bool = False) -> bool:
+    """True when every search this turn was empty (and nothing else produced results) and the reply nevertheless blames allergy / diet / budget, unless the diagnosis proved it."""
     searched = [s for s in search_log if s]
-    return bool(searched) and all(s["total"] == 0 for s in searched) and "get_menu" not in tools_ran and bool(CAUSE.search(text))
+    return not diagnosed and bool(searched) and all(s["total"] == 0 for s in searched) and "get_menu" not in tools_ran and bool(CAUSE.search(text))
 
 
 def correction(bad_names: list[str], cause: bool) -> str:
@@ -98,3 +101,16 @@ def drop_problem_sentences(text: str, bad_names: list[str], cause: bool) -> str:
         if sentence.strip():
             kept.append(sentence.strip())
     return "\n".join(kept).strip() or NO_MATCH_TEXT
+
+
+# NEVER SUGGEST LOOSENING A SAFETY SETTING. The prompt forbids it; this removes such a sentence from the reply even if the model writes it (budget is not a safety setting).
+RELAXATION = re.compile(
+    r"\b(?:remov\w*|drop\w*|disabl\w*|turn(?:ing)? off|switch(?:ing)? off|ignor\w*|skip\w*|waiv\w*|relax\w*|lift\w*|clear\w*|chang\w*|updat\w*|edit\w*|adjust\w*)\b[^.!?\n]{0,50}"
+    r"\b(?:allerg\w*|dietary (?:profile|restriction|preference|setting)s?|diet(?:ary)? setting|food restriction)\b", re.IGNORECASE)
+
+
+def drop_safety_relaxation(text: str) -> str:
+    if not RELAXATION.search(text):
+        return text  # the common case: leave the reply (and its formatting) exactly as written
+    kept = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip() and not RELAXATION.search(s)]
+    return "\n".join(kept) if kept else "I can only suggest dishes that fit your saved diet and allergy settings."

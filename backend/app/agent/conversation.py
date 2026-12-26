@@ -72,6 +72,12 @@ class Conversation:
     seen_names: set[str] = field(default_factory=set)  # lowercase restaurant and dish names that tool results in this conversation returned (what may be mentioned)
     known_restaurant_ids: set[str] = field(default_factory=set)  # restaurant ids seen in search results (get_menu is limited to these)
     known_order_ids: set[int] = field(default_factory=set)  # order ids seen in tool results or typed by the user
+    # Phase 10.5.3: what "the second one", "it" and a "yes" to an offer refer to. Display data only; never authorises anything by itself.
+    shown_refs: list[list[str]] = field(default_factory=list)  # dish ids of the last reply that showed results, in the order the reply named them
+    shown_dishes: list[dict] = field(default_factory=list)  # {dish_id, name, restaurant} of those cards
+    offer: dict | None = None  # Genie's offer to add ONE specific dish, valid only for the very next user message
+    last_cart_dish: str | None = None  # the dish the latest successful Genie cart change touched ("make it two", "add one more")
+    last_cart_turn: int = 0  # the turn of that change
     title: str = "New conversation"
     restored: bool = False  # rebuilt from the database after a restart / cache eviction (its approval state is NEVER restored as actionable)
     restore_notice: str | None = None  # shown to the user when a preview/approval that was open before the restart has been invalidated

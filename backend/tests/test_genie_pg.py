@@ -29,7 +29,7 @@ def pg_chat_server(pg):
 
     def policy(rec):
         last = rec.contents[-1]
-        if isinstance(last, dict) and last.get("text") == "preview please model":
+        if isinstance(last, dict) and last.get("text") == "preview my order please model":
             return call("preview_order")
         return Say("handled")
 
@@ -61,7 +61,7 @@ def prepared(server, *, high_value=False, nth=0):
 
 
 def preview(chat, conversation_id=None):
-    r = chat.send("preview please model", conversation_id=conversation_id)
+    r = chat.send("preview my order please model", conversation_id=conversation_id)
     assert r.of("confirmation_required"), r.types
     return r
 

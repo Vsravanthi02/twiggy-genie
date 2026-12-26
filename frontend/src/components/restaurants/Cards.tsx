@@ -11,6 +11,7 @@ import type { MenuItem, MenuResponse, RestaurantResult, RestaurantSearchResponse
 import { allergenLabel } from '../../utils/constants'
 import { describeFilters, filterMenu, filterRestaurants, matchedByNameOnly } from '../../utils/cardFilter'
 import { formatINR } from '../../utils/currency'
+import { useConversationScope } from '../chat/conversationScope'
 import { Badge, Banner, Spinner } from '../common/ui'
 
 const CUISINE_ICON: Record<string, typeof Utensils> = { Desserts: IceCream, Chinese: Soup, 'Street Food': Flame, 'South Indian': Leaf }
@@ -34,12 +35,13 @@ export function VegMark({ type }: { type: string }) {
 
 function AddButton({ dishId, name, disabled }: { dishId: string; name: string; disabled?: boolean }) {
   const cart = useCart()
+  const { conversationId } = useConversationScope() // inside a Genie chat: the server applies that chat's stated allergies too
   const [state, setState] = useState<'idle' | 'adding' | 'added'>('idle')
   const [error, setError] = useState<string | null>(null)
   async function add() {
     setState('adding')
     setError(null)
-    const failure = await cart.add(dishId, 1)
+    const failure = await cart.add(dishId, 1, conversationId ?? undefined)
     if (failure) {
       setError(failure)
       setState('idle')
@@ -60,7 +62,7 @@ function AddButton({ dishId, name, disabled }: { dishId: string; name: string; d
   )
 }
 
-export function DishRow({ dish }: { dish: { dish_id: string; name: string; price: string; veg_type: string; prep_minutes: number; rating: number; spice_level: number; jain_friendly?: boolean; allergens?: string[]; orderable?: boolean; reason?: string | null } }) {
+export function DishRow({ dish }: { dish: { dish_id: string; name: string; price: string; veg_type: string; prep_minutes: number; rating: number; spice_level: number; jain_friendly?: boolean; allergens?: string[]; orderable?: boolean; reason?: string | null; warning?: string; note?: string; checking?: boolean } }) {
   const blocked = dish.orderable === false
   return (
     <li className={`flex items-start justify-between gap-3 py-2.5 ${blocked ? 'opacity-70' : ''}`}>
@@ -74,14 +76,17 @@ export function DishRow({ dish }: { dish: { dish_id: string; name: string; price
           {dish.jain_friendly && <Badge tone="success">Jain friendly</Badge>}
         </p>
         {dish.allergens && dish.allergens.length > 0 && <p className="mt-0.5 text-xs text-muted">Listed allergens: {dish.allergens.map(allergenLabel).join(', ')}</p>}
-        {blocked && <p className="mt-0.5 text-xs font-medium text-warning">Not available for you: {dish.reason ?? 'it does not match your preferences'}</p>}
+        {blocked && <p className="mt-0.5 text-xs font-medium text-warning">{dish.warning ?? `Not available for you: ${dish.reason ?? 'it does not match your preferences'}`}</p>}
+        {dish.note && <p className="mt-0.5 text-xs text-muted">{dish.note}</p>}
       </div>
-      <AddButton dishId={dish.dish_id} name={dish.name} disabled={blocked} />
+      <AddButton dishId={dish.dish_id} name={dish.name} disabled={blocked || dish.checking} />
     </li>
   )
 }
 
-export function RestaurantCard({ r }: { r: RestaurantResult }) {
+export type ResultKind = 'alternative' | 'related'
+
+export function RestaurantCard({ r, kind, current }: { r: RestaurantResult; kind?: ResultKind; current?: (dishId: string, shownPrice: string) => { orderable?: boolean; warning?: string; note?: string; checking?: boolean } }) {
   return (
     <article className="rounded-xl border border-line bg-white p-3.5">
       <header className="flex items-start gap-3">
@@ -97,8 +102,10 @@ export function RestaurantCard({ r }: { r: RestaurantResult }) {
         </div>
         <Badge tone={r.orderable ? 'success' : 'warning'}>{r.orderable ? 'Open' : r.is_open ? 'Not in your city' : 'Closed'}</Badge>
       </header>
-      <p className="mt-1.5 text-xs text-muted">{r.eligible_dish_count} dishes fit your preferences, from {formatINR(r.min_eligible_price)}</p>
-      <ul className="mt-1 divide-y divide-line">{r.matching_dishes.slice(0, 3).map((d) => <DishRow key={d.dish_id} dish={d} />)}</ul>
+      <p className="mt-1.5 text-xs text-muted">{kind
+        ? `${kind === 'alternative' ? 'Alternative' : 'Related'} dishes here (not an exact match for your request), from ${formatINR(r.min_eligible_price)}`
+        : `${r.eligible_dish_count} dishes fit your preferences, from ${formatINR(r.min_eligible_price)}`}</p>
+      <ul className="mt-1 divide-y divide-line">{r.matching_dishes.slice(0, 3).map((d) => <DishRow key={d.dish_id} dish={{ ...d, ...current?.(d.dish_id, d.price) }} />)}</ul>
     </article>
   )
 }
@@ -107,7 +114,7 @@ type Query = Record<string, string | number | boolean | string[] | null | undefi
 const SEARCH_KEYS = ['q', 'dish', 'city', 'cuisine', 'min_rating', 'max_dish_price', 'max_price_band', 'diet', 'exclude_allergens', 'max_eta_minutes', 'include_closed', 'sort', 'limit', 'offset']
 const MENU_KEYS = ['q', 'max_price', 'min_rating', 'min_spice', 'max_spice', 'diet', 'jain_only', 'exclude_allergens', 'include_incompatible', 'sort', 'limit', 'offset']
 
-function FilterChips({ args }: { args: Record<string, unknown> }) {
+export function FilterChips({ args }: { args: Record<string, unknown> }) {
   const chips = describeFilters(args)
   if (!chips.length) return null
   return <ul aria-label="Filters applied" className="flex flex-wrap gap-1.5">{chips.map((c) => <li key={c}><Badge>{c}</Badge></li>)}</ul>
@@ -124,7 +131,7 @@ export function pick(args: Record<string, unknown>, keys: string[]): Query {
 }
 
 /** Re-reads the same query Genie ran (same arguments) through the REST API, so the cards show real, current data. */
-export function SearchResults({ args }: { args: Record<string, unknown> }) {
+export function SearchResults({ args, kind }: { args: Record<string, unknown>; kind?: ResultKind }) {
   const [data, setData] = useState<RestaurantSearchResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const key = JSON.stringify(args)
@@ -152,7 +159,7 @@ export function SearchResults({ args }: { args: Record<string, unknown> }) {
       <FilterChips args={args} />
       {data.applied.dish_category && <p className="text-xs text-muted">“{String(args.dish)}” was understood as a food category: showing dishes from {data.applied.dish_category} restaurants.</p>}
       {matchedByNameOnly(args) && <p className="text-xs text-muted">These restaurants were matched by NAME. A restaurant's name does not tell you what it serves, so the dishes below are its top-rated dishes that fit your limits, not a match for a dish name.</p>}
-      {results.map((r) => <RestaurantCard key={r.restaurant_id} r={r} />)}
+      {results.map((r) => <RestaurantCard key={r.restaurant_id} r={r} kind={kind} />)}
     </section>
   )
 }
