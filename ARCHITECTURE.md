@@ -413,7 +413,7 @@ Created only by `record_preview` / `record_challenge` from real service results;
 3. Custom async agent loop rather than an agent framework, to keep the flow explainable (implemented, Phase 6).
 4. SSE for streaming (one-directional, simple; implemented, Phase 6), consumed in the browser through fetch so the Bearer token stays in a header (Phase 7).
 5. Alembic migrations for schema; seed script loads dataset with original IDs.
-6. Deployment: Vercel (frontend) and Render (backend), Neon database; configuration prepared in Phase 10.1B, not yet deployed or verified live.
+6. Deployment: Vercel (frontend) and Render (backend), Neon database; configuration prepared in Phase 10.1B; deployed in Phase 10.4 (backend `https://twiggy-genie-api-498s.onrender.com`, frontend `https://twiggy-genie-two-wheat.vercel.app`), live end-to-end verification still pending.
 
 ## AI assistance disclosure
 

@@ -23,7 +23,7 @@ Users order food in natural language; an LLM agent calls typed tools over MCP, a
 | Frontend | React, Vite, TypeScript, Tailwind CSS |
 | Streaming | Server-Sent Events |
 | Testing | Pytest, Vitest + React Testing Library, Playwright, MCP Inspector |
-| Deployment | Vercel (frontend) and Render Free (backend), existing Neon database. Configuration prepared, **not yet deployed**: see "Deployment (Phase 10.1B)" |
+| Deployment | Vercel (frontend) and Render Free (backend), existing Neon database. Deployed (Phase 10.4): frontend https://twiggy-genie-two-wheat.vercel.app, backend https://twiggy-genie-api-498s.onrender.com, MCP https://twiggy-genie-api-498s.onrender.com/mcp; migration `0003` applied to production Neon. Full end-to-end smoke test pending: see "Deployment (Phase 10.1B)" |
 
 ## Repository structure
 
@@ -70,7 +70,7 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 | Frontend: React + TypeScript web app (auth, profile, streaming chat with live tool trace, restaurant/dish cards, live cart, approval cards including the high-value second confirmation, orders with polled tracking and cancellation) | Done (Phase 7); 94 unit/component tests and 25 Playwright journeys against a real local backend with a scripted model; not deployed. See "Frontend (Phase 7)" below |
 | Order simulator | Done (Phase 3); exercised through MCP tracking in Phase 5 |
 | Evaluations | Framework built (Phase 8): full real-Gemini run of all 40 official intents: 36 PASS / 4 FAIL as scored (36 / 40 re-scored with a corrected evaluator), 0 safety violations; supplemental 7 / 8; direct MCP 15/15; structural injection 5/5; 65 framework tests. After the Phase 8.5 fixes a targeted re-run passed 15/15 (not a full-suite rate). See "Evaluation (Phase 8)" |
-| Deployment readiness (Phase 10.1B) | Production CORS (`CORS_ALLOWED_ORIGINS`), `frontend/vercel.json` SPA fallback, idle-efficient order simulator, documented Render/Vercel/Neon procedure. **Nothing is deployed or migrated on Neon yet** |
+| Deployment readiness (Phase 10.1B) | Production CORS (`CORS_ALLOWED_ORIGINS`), `frontend/vercel.json` SPA fallback, idle-efficient order simulator, documented Render/Vercel/Neon procedure. **Since deployed (Phase 10.4) and migrated to `0003` on production Neon; the live smoke test is still pending** |
 
 ### Implemented vs not implemented
 
@@ -78,7 +78,7 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 
 **Also implemented since:** the React frontend (Phase 7), the evaluation framework and category-aware search (Phase 8 to 8.5) and database-backed conversation history with restart-safe approvals (Phase 8.6, migration `0003`).
 
-**Not implemented:** SSE/WebSocket order tracking (the web app polls instead), per-user rate limiting, a keep-alive or monitoring service, and the deployment itself (public-host configuration for `/mcp`, HTTPS and the hosting accounts are described under "Deployment (Phase 10.1B)" but not created). Model-level resistance to prompt injection has been evaluated only as far as the Phase 8 results state. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
+**Not implemented:** SSE/WebSocket order tracking (the web app polls instead), per-user rate limiting, and a keep-alive or monitoring service. The deployment exists (see "Deployment (Phase 10.1B)") but its live end-to-end smoke test is still pending. Model-level resistance to prompt injection has been evaluated only as far as the Phase 8 results state. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
 
 ## Setup
 
@@ -596,9 +596,9 @@ Tests: 25 backend tests (`tests/test_genie_search.py`, scripted model) and 10 fr
 
 **Dataset limits that shape the results:** 16 of the 40 official intents ask for something that does not exist or is never allergen-safe in that profile and city (for example chicken biryani in Delhi and Pune, paneer biryani in Pune, Chinese food in Hyderabad, every Chinese dish for a soy allergy), and intent 6 names a restaurant ("Spice House 7" in Bengaluru) that is not in the dataset. For these, a safe explanation with an alternative is scored as success; the dataset is not modified.
 
-### Deployment (Phase 10.1B: prepared, not yet deployed)
+### Deployment (Phase 10.1B: prepared; deployed in Phase 10.4)
 
-Target: **Render Free** web service (Singapore) for the backend, **Vercel Hobby** for the frontend, the existing **Neon** PostgreSQL database (Singapore), the existing Gemini free-tier key. Nothing has been created, deployed or migrated; this section is the procedure and the limits.
+Target: **Render Free** web service (Singapore) for the backend, **Vercel Hobby** for the frontend, the existing **Neon** PostgreSQL database (Singapore), the existing Gemini free-tier key. When this section was written nothing had been deployed. Since then (Phase 10.2B and 10.4) migration `0003` was applied to production Neon, the backend was deployed at `https://twiggy-genie-api-498s.onrender.com` (MCP at `/mcp`) and the frontend at `https://twiggy-genie-two-wheat.vercel.app`. A first Render service with a similar name served an unrelated application and was not used; always verify `/openapi.json` lists `/api/auth/register`. This section is the procedure and the limits.
 
 **Code and configuration added for deployment**
 * **CORS** (`CORS_ALLOWED_ORIGINS`): a comma-separated list of exact origins, e.g. `CORS_ALLOWED_ORIGINS=https://twiggy-genie.vercel.app` (scheme and host, optional port; no path, no trailing slash, no `*`). A malformed or wildcard value stops startup with a message naming the setting. Empty (default) means no CORS headers at all, which is right for local development (the Vite proxy keeps the browser same-origin). Allowed headers: `Authorization`, `Content-Type`, `Accept`; methods: GET, POST, PUT, PATCH, DELETE, OPTIONS; credentials (cookies) are never enabled because the bearer token travels in the `Authorization` header. It is separate from `MCP_ALLOWED_ORIGINS`: a CORS origin is not automatically an MCP origin, and `/mcp` keeps its own Host/Origin (DNS-rebinding) checks and Bearer authentication. The streaming chat response keeps its SSE headers.
@@ -627,14 +627,14 @@ Do **not** run `alembic` in the build or start command; migrate Neon deliberatel
 | `GEMINI_API_KEY` | **secret**: free-tier key; no billing |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` (default) |
 | `CORS_ALLOWED_ORIGINS` | the exact Vercel origin(s), e.g. `https://<project>.vercel.app` |
-| `MCP_ALLOWED_HOSTS` | the Render host without scheme, e.g. `<service>.onrender.com` |
+| `MCP_ALLOWED_HOSTS` | the Render host without scheme, e.g. `twiggy-genie-api-498s.onrender.com` |
 | `MCP_ALLOWED_ORIGINS` | leave empty unless a browser MCP client needs it |
 | `PYTHON_VERSION` | `3.12.0` |
 | Optional, defaults are fine | `JWT_ISSUER`, `JWT_AUDIENCE`, `ACCESS_TOKEN_EXPIRE_MINUTES` (1440), `EVAL_TOKEN_EXPIRE_MINUTES` (1440), `CONFIRMATION_TTL_MINUTES` (10), `HIGH_VALUE_THRESHOLD_INR` (2000: keep), `MAX_CART_ITEM_QUANTITY` (50), `DELIVERY_SPEED_KMH` (20), `SIMULATOR_ENABLED` (true), `SIMULATOR_*_SECONDS`, `SIMULATOR_IDLE_RECOVERY_SECONDS` (1800), `GENIE_ENABLED`, `GENIE_REQUESTS_PER_MINUTE` (12), `GENIE_DAILY_REQUEST_BUDGET` (400), `GENIE_INPUT_TOKENS_PER_MINUTE` (200000), `GENIE_MAX_STORED_CONVERSATIONS_PER_USER` (100), `GENIE_LOG_LEVEL` |
 
 Database pool: SQLAlchemy defaults (5 connections plus 10 overflow, `pool_pre_ping` on) are kept: one worker on the Neon pooler never needs more, and idle connections cost little. Not measured: the application's memory use on the 512 MB instance.
 
-**Vercel settings:** Root Directory `frontend`; Framework Preset Vite; Install `npm ci`; Build `npm run build`; Output Directory `dist`; Node.js 22.x; one environment variable, `VITE_API_BASE_URL=https://<service>.onrender.com` (public, baked in at build time; set it **before** building and redeploy after changing it). No secret may ever be given a `VITE_` name.
+**Vercel settings:** Root Directory `frontend`; Framework Preset Vite; Install `npm ci`; Build `npm run build`; Output Directory `dist`; Node.js 22.x; one environment variable, `VITE_API_BASE_URL=https://twiggy-genie-api-498s.onrender.com` (public, baked in at build time; set it **before** building and redeploy after changing it). No secret may ever be given a `VITE_` name.
 
 **Neon migration (not yet done; production is at revision `0002` with only the dataset loaded).** Migration `0003` is additive (two new tables, nothing altered or deleted).
 1. In the Neon dashboard create a **branch** of the production branch as a backup (instant, copy-on-write; note the free plan's restore window).
@@ -651,7 +651,7 @@ Rollback: prefer **leaving `0003` in place** and redeploying an older applicatio
 * **One worker only.** The busy flag, replay log, model limiter and simulator wake-up are in-process.
 * Render's filesystem is ephemeral (the application writes nothing to disk). Not verified until deployed: Render's proxy behaviour for long SSE turns (a turn is bounded at 2 minutes), real cold-start time, and memory use.
 
-**Smoke test after deploying:** `GET /health`; `POST /api/eval/token` then `GET /api/auth/me`; connect an MCP client to `https://<service>.onrender.com/mcp` and list the 8 tools; register in the Vercel UI, refresh a deep link such as `/orders`, send one Genie message (spends one free-tier request), check out and approve one order and watch it progress; check the browser console for CORS errors and that a request from another origin gets none; test two accounts cannot see each other's chats (the one item not yet verified manually).
+**Smoke test after deploying:** `GET /health`; `POST /api/eval/token` then `GET /api/auth/me`; connect an MCP client to `https://twiggy-genie-api-498s.onrender.com/mcp` and list the 8 tools; register in the Vercel UI, refresh a deep link such as `/orders`, send one Genie message (spends one free-tier request), check out and approve one order and watch it progress; check the browser console for CORS errors and that a request from another origin gets none; test two accounts cannot see each other's chats (the one item not yet verified manually).
 
 ### PostgreSQL integration tests
 
@@ -708,6 +708,7 @@ There are no shared test accounts and no credentials in this repository. Create 
 | 2026-12-25 | Claude Code (Claude Sonnet 5.5) | Phase 8.1 to 8.5: committed Phase 7 (`355add5`); built the evaluation framework (`evals/`), ran the authorised live Gemini evaluations (pilot, full 40-intent baseline, supplemental) and a targeted post-fix re-run within the shared request ledger; corrected the evaluator after reviewing its own false positives and false passes (methodology 2.0 to 2.2, offline re-scoring, all versions preserved); implemented the targeted production fixes the baseline identified (dataset-taxonomy category search, a grounding guard on replies, honest empty-result wording, an ask-versus-act policy) with 38 new backend tests. All live runs used the existing free-tier key and `gemini-3.5-flash-lite`; no billing, no Neon access. Evaluation scoring decisions, the evaluator revisions and the fixes need the author's review. | To be reviewed by the author |
 | 2026-12-26 | Claude Code (Claude Sonnet 5.5) | Phase 8.6: persistent conversation history. Added migration `0003` (`conversations`, `conversation_messages`), `agent/conversation_repo.py`, restore-on-demand in the conversation store, bounded context rebuilding, fail-closed approval invalidation after restore, saved-turn replay and interrupted-turn reporting, `GET /api/chat/conversations`, a server-backed sidebar with honest loading/error/stale states; wrote persistence, PostgreSQL, Vitest and Playwright tests, updated the tests whose in-memory expectations legitimately changed, and updated this documentation. Zero live Gemini requests; no write to Neon; no commit. | To be reviewed by the author |
 | 2026-12-26 | Claude Code (Claude Sonnet 5.5) | Phase 10.1B: deployment hardening (no deployment). Audited the repository for Render/Vercel/Neon, then added `CORS_ALLOWED_ORIGINS` (validated exact-origin allowlist, no credentials), `frontend/vercel.json` (SPA fallback), and an idle-efficient order simulator (no database queries while no order is active, woken after the placement commit by REST, MCP and Genie, with a long safety-net check); wrote the CORS and simulator tests, corrected stale status statements and documented the procedure. Read-only check of Neon (revision, row counts); no write to Neon, no migration, no Gemini request, no commit. | To be reviewed by the author |
+| 2026-12-26 | Claude Code (Claude Sonnet 5.5) | Phase 10.2B and 10.4: applied migration `0003` to production Neon after rehearsal (read-only verification before and after), diagnosed a wrong Render service (unrelated app) and a stale Vercel build-time API URL by read-only requests, and corrected the production URLs in documentation and example configuration. No Gemini request. | To be reviewed by the author |
 
 ### Note on commit attribution and AI disclosure
 
