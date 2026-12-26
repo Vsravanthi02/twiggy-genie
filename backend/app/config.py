@@ -97,6 +97,7 @@ def validate_auth_config() -> None:
     get_jwt_algorithm()
     get_access_token_expire_minutes()
     get_eval_token_expire_minutes()
+    get_cors_allowed_origins()  # a bad value stops startup instead of silently opening or closing browser access
 
 
 # ---- commerce and simulator settings ------------------------------------------------------------------
@@ -129,6 +130,14 @@ def get_simulator_enabled() -> bool:
 
 def get_simulator_poll_interval_seconds() -> float:
     return _positive_float("SIMULATOR_POLL_INTERVAL_SECONDS", 2.0)
+
+
+def get_simulator_idle_recovery_seconds() -> float:
+    """While no order is active the simulator does not poll; this long sleep is only a safety net against a missed wake-up.
+
+    Keep it well above Neon's compute auto-suspend delay (about 5 minutes) or it would keep the database awake. Default 30 minutes.
+    """
+    return _positive_float("SIMULATOR_IDLE_RECOVERY_SECONDS", 1800.0)
 
 
 def get_simulator_step_seconds() -> dict[str, float]:
@@ -187,6 +196,27 @@ def get_mcp_allowed_origins() -> list[str]:
     if any(not o.startswith(("http://", "https://")) for o in origins):
         raise RuntimeError("MCP_ALLOWED_ORIGINS entries must be full origins such as https://app.example.com.")
     return [*_LOCAL_MCP_ORIGINS, *origins]
+
+
+# ---- Browser CORS (Phase 10.1B) -------------------------------------------------------------------------------
+_ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$|^https?://\[[0-9A-Fa-f:]+\](:[0-9]{1,5})?$")
+
+
+def get_cors_allowed_origins() -> list[str]:
+    """Origins of browser apps allowed to call the REST/chat API cross-origin (e.g. the Vercel frontend).
+
+    CORS_ALLOWED_ORIGINS=https://twiggy-genie.vercel.app,https://twiggy-genie-git-main-me.vercel.app
+    Exact origins only: scheme + host (+ port), no path, no trailing slash, no wildcard. Empty (the default) means no
+    cross-origin browser access at all, which is what local development needs (Vite proxies /api, so the browser stays same-origin).
+    This is separate from MCP_ALLOWED_ORIGINS, which guards /mcp only.
+    """
+    origins = [v.strip() for v in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if v.strip()]
+    for origin in origins:
+        if "*" in origin:
+            raise RuntimeError("CORS_ALLOWED_ORIGINS must list exact origins; wildcards are not allowed.")
+        if not _ORIGIN_RE.fullmatch(origin):
+            raise RuntimeError("CORS_ALLOWED_ORIGINS entries must be origins such as https://app.example.com (scheme and host, no path or trailing slash).")
+    return list(dict.fromkeys(origins))
 
 
 # ---- Genie agent settings (Phase 6) --------------------------------------------------------------------------

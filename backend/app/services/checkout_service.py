@@ -54,6 +54,7 @@ from app.schemas.checkout import (
 from app.schemas.restaurant import Eta
 from app.services import cart_service, eta_service, order_service, pricing_service
 from app.services.errors import CommerceError, ErrorCode
+from app.simulator.order_simulator import notify_order_placed
 
 SNAPSHOT_VERSION = 1
 CURRENCY = "INR"
@@ -399,6 +400,7 @@ def place_order(db: Session, user_id: int, confirmation_id: object, *, now: date
 
         response = PlaceOrderResponse(order=order_service._view(order, state.restaurant.name), confirmation_id=confirmation.id)
         db.commit()
+        notify_order_placed()  # only after the commit; never raises. Wakes the idle order simulator (REST, MCP and Genie all pass here)
         return response
     except Exception:
         db.rollback()

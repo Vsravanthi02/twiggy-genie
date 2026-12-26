@@ -1,13 +1,14 @@
 """FastAPI application entry point: app creation, router registration, error handling, the order simulator and /mcp.
 
-/mcp is the remote MCP server (Streamable HTTP, Bearer-authenticated), mounted as one exact route. No CORS middleware is
-configured (none existed); it will be added with an explicit frontend origin when the frontend phase needs it.
+/mcp is the remote MCP server (Streamable HTTP, Bearer-authenticated), mounted as one exact route. CORS is off unless
+CORS_ALLOWED_ORIGINS lists exact browser origins (Phase 10.1B); /mcp has its own Host/Origin protection.
 """
 import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.agent.errors import AgentError
@@ -18,7 +19,7 @@ from app.api import cart as cart_api
 from app.api import eval as eval_api
 from app.api import orders as orders_api
 from app.api import restaurants as restaurants_api
-from app.config import get_simulator_enabled, validate_auth_config
+from app.config import get_cors_allowed_origins, get_simulator_enabled, validate_auth_config
 from app.database import get_session_factory
 from app.mcp.server import McpGateway
 from app.services.errors import CommerceError, http_status_for
@@ -46,6 +47,17 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Twiggy Genie API", lifespan=lifespan)
+    cors_origins = get_cors_allowed_origins()
+    if cors_origins:  # none configured (local dev, tests): no CORS headers at all, the browser stays same-origin
+        # Bearer tokens travel in the Authorization header, never in cookies, so credentials stay OFF. Exact origins only.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Accept"],
+            max_age=600,
+        )
     # Tests (and any embedding code) may set app.state.session_factory; otherwise the default engine is used. Read at call time.
     app.state.mcp = McpGateway(lambda: getattr(app.state, 'session_factory', None) or get_session_factory())
     app.add_route("/mcp", app.state.mcp)  # exactly /mcp: no mount prefix, so no /mcp/mcp and no redirect; all methods reach the auth check

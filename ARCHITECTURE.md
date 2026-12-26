@@ -159,7 +159,7 @@ flowchart LR
 
 **Orders (history, tracking and cancellation).** History, tracking and cancel use stored snapshots (item names, unit prices, totals, delivery city and address), never the current menu. Another user's order returns the same `ORDER_NOT_FOUND` as a missing one. Cancellation is allowed from `PLACED` or `ACCEPTED` only. This is a provisional engineering assumption, not a verified competition rule. Repeating a cancel returns the order with `already_cancelled: true` and changes nothing. Orders are never deleted. Orders are created only by checkout (below).
 
-**Order simulator** (`simulator/order_simulator.py`). PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED; DELIVERED and CANCELLED are terminal. An order's `updated_at` is the persisted time it entered its current status, so after a restart overdue orders simply continue. Defaults 5, 10, 20 and 20 seconds (`SIMULATOR_*_SECONDS`) are accelerated demo timings, independent of the real delivery ETA stored on the order. A tick advances each due order at most one step using a single conditional `UPDATE ... WHERE id = :id AND status = :current AND updated_at <= :cutoff`, so a concurrent cancel or a second worker simply changes nothing. The async worker runs each tick in a thread with fresh sessions, never holds a session while waiting, logs failures without user data, stops cleanly on shutdown (FastAPI lifespan) and can be disabled with `SIMULATOR_ENABLED=false`. `process_tick(session_factory, now)` takes an explicit clock so tests advance time without waiting.
+**Order simulator** (`simulator/order_simulator.py`). PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED; DELIVERED and CANCELLED are terminal. An order's `updated_at` is the persisted time it entered its current status, so after a restart overdue orders simply continue. Defaults 5, 10, 20 and 20 seconds (`SIMULATOR_*_SECONDS`) are accelerated demo timings, independent of the real delivery ETA stored on the order. A tick advances each due order at most one step using a single conditional `UPDATE ... WHERE id = :id AND status = :current AND updated_at <= :cutoff`, so a concurrent cancel or a second worker simply changes nothing. The async worker runs each tick in a thread with fresh sessions, never holds a session while waiting, logs failures without user data, stops cleanly on shutdown (FastAPI lifespan) and can be disabled with `SIMULATOR_ENABLED=false`. `process_tick(session_factory, now)` takes an explicit clock so tests advance time without waiting. **Idle behaviour (Phase 10.1B):** with no active order the worker stops querying the database and waits for an in-process wake-up (`notify_order_placed()`, called by `checkout_service.place_order` after its commit, which every REST, MCP and Genie placement uses), shutdown, or a long safety-net check (`SIMULATOR_IDLE_RECOVERY_SECONDS`, default 1800 s, deliberately above Neon's ~5-minute auto-suspend). While an order is active it polls every 2 s as before. The wake flag is cleared before each database read, which closes the lost-wake-up race. Single-worker assumption: another process placing orders would only be noticed by the safety-net check.
 
 **Sample intents (what the services can do now).** All 40 were run against the services on a temporary database; no data was changed to make anything pass.
 
@@ -352,7 +352,7 @@ Created only by `record_preview` / `record_challenge` from real service results;
 
 **Structure** (`frontend/src`): `api/` (typed fetch client, endpoint wrappers, SSE parser, chat stream), `types/` (backend response and event types), `context/` (auth, cart), `hooks/` (chat reducer and driver, conversation references, orders and polling), `components/` (common, chat, restaurants, orders, profile), `pages/`, `utils/` (money, validation, constants). Strict TypeScript; no `any`.
 
-**API integration.** The browser talks only to its own origin. In development Vite proxies `/api` to FastAPI, so no CORS rule exists or was added (a deployment with the API on another origin would need a narrowly scoped one, not built). Error bodies come in three shapes (`{detail:{code,message,details}}`, `{detail:"text"}`, FastAPI's validation list); one function normalises them into an `ApiError` with a code and per-field messages. A 401 on a request that carried a token ends the session; a 401 on login does not.
+**API integration.** The browser talks only to its own origin. In development Vite proxies `/api` to FastAPI, so no CORS rule is needed there. For a deployment with the API on another origin (Phase 10.1B) `CORS_ALLOWED_ORIGINS` turns on an exact-origin allowlist (no wildcard, no credentials; see Deployment hardening below). Error bodies come in three shapes (`{detail:{code,message,details}}`, `{detail:"text"}`, FastAPI's validation list); one function normalises them into an `ApiError` with a code and per-field messages. A 401 on a request that carried a token ends the session; a 401 on login does not.
 
 **Auth state.** `AuthProvider` holds the token in memory and `sessionStorage` (documented XSS trade-off). Every login and logout changes a `sessionKey` that is used as the React `key` of everything below the auth boundary, so carts, chat state, polling timers and streams of the previous user are unmounted (streams aborted) rather than cleared field by field. The sidebar is loaded from the server per user; `localStorage` titles from before Phase 8.6 are only shown as "messages unavailable" and can be dismissed.
 
@@ -390,6 +390,22 @@ Created only by `record_preview` / `record_challenge` from real service results;
 
 **Ask versus act** is a prompt policy (vague request: one question; recommendation: no cart change; explicit delegated order: choose, add, preview), so it depends on the model; the approval gate, cart versioning and every other safeguard are untouched.
 
+## Deployment hardening (Phase 10.1B; no schema change, no new dependency, nothing deployed)
+
+**Target.** Backend on Render Free (Singapore, one worker, 512 MB), frontend on Vercel Hobby, existing Neon PostgreSQL (Singapore, pooled endpoint at runtime, direct endpoint for migrations), existing Gemini free-tier key. The browser calls the Render API directly (no Vercel proxy), including the SSE stream.
+
+**CORS.** `CORS_ALLOWED_ORIGINS` (comma-separated exact origins, validated at startup; wildcards, paths and trailing slashes are refused; empty by default = no CORS headers). `CORSMiddleware` allows `Authorization`, `Content-Type`, `Accept` and the REST methods, with credentials off (the bearer token is a header, never a cookie). It is independent of `MCP_ALLOWED_ORIGINS`; `/mcp` still enforces its own Host/Origin checks and Bearer authentication, and CORS is not authentication (an allowed origin without a valid token still gets 401). Tests cover allowed and disallowed origins, preflight for each method the frontend uses, authenticated cross-origin requests, error responses, the SSE headers, invalid configuration and the unchanged MCP protections.
+
+**SPA routing.** `frontend/vercel.json` rewrites every non-file path to `index.html` for React Router's `BrowserRouter`; static assets are served first by Vercel.
+
+**Simulator and Neon suspension.** See "Order simulator" above: no database activity while no order is active, woken after a successful placement commit.
+
+**Database connections.** SQLAlchemy defaults (pool 5 + overflow 10, `pool_pre_ping`) are kept. A `connect_timeout` is added through the `DATABASE_URL` query string rather than in code.
+
+**Migration safety.** `0003` is additive and is applied manually from a trusted machine against Neon's direct endpoint after a Neon branch backup; the service never migrates or seeds at startup. Rolling the application back does not require downgrading `0003`; a downgrade deletes all saved conversations.
+
+**Known deployment limits.** Cold starts (no keep-alive service), shared global Gemini budget with no per-user chat limit, a public evaluation-token endpoint with no rate limit (so the evaluator is never blocked, at the cost of abuse exposure), single worker, per-process limiter counters. Details and the Render/Vercel settings are in README.md ("Deployment (Phase 10.1B)").
+
 ## Architecture decisions (all provisional)
 
 1. Business logic lives in `services`; REST and MCP are thin layers over it, so both behave identically.
@@ -397,7 +413,7 @@ Created only by `record_preview` / `record_challenge` from real service results;
 3. Custom async agent loop rather than an agent framework, to keep the flow explainable (implemented, Phase 6).
 4. SSE for streaming (one-directional, simple; implemented, Phase 6), consumed in the browser through fetch so the Bearer token stays in a header (Phase 7).
 5. Alembic migrations for schema; seed script loads dataset with original IDs.
-6. Deployment: Vercel (frontend) and Render (backend); to be verified.
+6. Deployment: Vercel (frontend) and Render (backend), Neon database; configuration prepared in Phase 10.1B, not yet deployed or verified live.
 
 ## AI assistance disclosure
 
