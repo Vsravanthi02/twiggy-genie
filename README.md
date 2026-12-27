@@ -23,7 +23,7 @@ Users order food in natural language; an LLM agent calls typed tools over MCP, a
 | Frontend | React, Vite, TypeScript, Tailwind CSS |
 | Streaming | Server-Sent Events |
 | Testing | Pytest, Vitest + React Testing Library, Playwright, MCP Inspector |
-| Deployment | Vercel (frontend) and Render Free (backend), existing Neon database. Deployed (Phase 10.4): frontend https://twiggy-genie-two-wheat.vercel.app, backend https://twiggy-genie-api-498s.onrender.com, MCP https://twiggy-genie-api-498s.onrender.com/mcp; migration `0003` applied to production Neon. Full end-to-end smoke test pending: see "Deployment (Phase 10.1B)" |
+| Deployment | Vercel (frontend) and Render Free (backend), existing Neon database. Deployed (Phase 10.4): frontend https://twiggy-genie-two-wheat.vercel.app, backend https://twiggy-genie-api-498s.onrender.com, MCP https://twiggy-genie-api-498s.onrender.com/mcp; migration `0003` applied to production Neon. The deployed MCP server was verified externally in Phase 10.7: 88 of 89 checks passed, and the one failure was a Render cold start (see "External production MCP verification (Phase 10.7)"). The browser and Genie parts of the smoke test are not covered by that check |
 
 ## Repository structure
 
@@ -63,14 +63,14 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 | Automated tests (pytest) | 1829 passed, 0 failed, 0 skipped (1767 on SQLite, 62 on a real local PostgreSQL 18; Phase 10.6.1 added 71 freshness and restriction-safety tests); before that 1758 (Phase 10.5.3 added 99 cart-authorisation tests); before that 1659 (Phase 10.5.2 added 21 history-integrity tests); before that 1638 (Phase 10.5.1 added 34 search-explanation and alternative tests); before that 1604 (Phase 8.6 added 29, Phase 10.1B added 42: 28 CORS and 14 simulator idle/wake-up tests); before that 1533 (1477 on SQLite, 56 on PostgreSQL); 1021 before Phase 6, 429 added in Phase 6, 83 added in Phases 7 to 8.5 (deterministic checkout, search discipline, category search and grounding) |
 | PostgreSQL integration tests (locking, concurrency, rollback, exact money, replay prevention, challenge races, simulator races) | Done: 36 pass on a disposable local PostgreSQL database (15 from Phase 3, 21 for checkout), stable over repeated runs. See "PostgreSQL integration tests" below |
 | Order preview, single-use confirmations, atomic checkout, two-confirmation challenge for orders above Rs 2,000, final diet/allergen/price re-validation | Done (Phase 4, hardened in 4.1); tested on SQLite and PostgreSQL. The human-approval trust boundary for external clients is documented below |
-| Remote MCP server at `/mcp` (Streamable HTTP, per-user bearer auth) with the 8 typed tools | Done (Phase 5); tested with the official Python MCP client over real HTTP on SQLite and real local PostgreSQL; not deployed, not tested with any other MCP client. See "MCP server (Phase 5)" below |
+| Remote MCP server at `/mcp` (Streamable HTTP, per-user bearer auth) with the 8 typed tools | Done (Phase 5); tested with the official Python MCP client over real HTTP on SQLite and real local PostgreSQL. Deployed in Phase 10.4 and verified externally in production in Phase 10.7 with the official Python MCP SDK 1.30.0 (88 of 89 checks; the failure was a cold start); not tested with any other MCP client. See "MCP server (Phase 5)" and "External production MCP verification (Phase 10.7)" below |
 | Backend guardrails (diet, allergens, availability, prices, confirmations, high-value challenge) | Done (Phases 3, 4, 4.1), enforced by the services behind REST and MCP |
 | Agent-level guardrails (tool allowlist and schemas, approval gate, false-claim guard, destructive-intent checks; since Phase 10.5.3 every Genie cart change needs the user's explicit instruction in that message; since Phase 10.6.1 every reply is checked against the user's current restrictions and a chat-stated diet binds that chat) | Done (Phase 6, extended in 10.5.3 and 10.6.1); resistance of the model itself to manipulation is not yet evaluated (Phase 8) |
 | Genie agent: Gemini native function calling, multi-turn conversations, deterministic approval gate (including the above-₹2,000 second approval), session allergy and budget enforcement, free-tier request limiter, chat API with SSE | Done (Phase 6); tested with a scripted model on SQLite and PostgreSQL, and verified with a limited live run against the real free-tier model (24 requests). Not deployed. See "Genie" below |
 | Frontend: React + TypeScript web app (auth, profile, streaming chat with live tool trace, restaurant/dish cards, live cart, approval cards including the high-value second confirmation, orders with polled tracking and cancellation) | Done (Phase 7); 94 unit/component tests and 25 Playwright journeys against a real local backend with a scripted model; not deployed. See "Frontend (Phase 7)" below |
 | Order simulator | Done (Phase 3); exercised through MCP tracking in Phase 5 |
-| Evaluations | Framework built (Phase 8): full real-Gemini run of all 40 official intents: 36 PASS / 4 FAIL as scored (36 / 40 re-scored with a corrected evaluator), 0 safety violations; supplemental 7 / 8; direct MCP 15/15; structural injection 5/5; 65 framework tests. After the Phase 8.5 fixes a targeted re-run passed 15/15 (not a full-suite rate). See "Evaluation (Phase 8)" |
-| Deployment readiness (Phase 10.1B) | Production CORS (`CORS_ALLOWED_ORIGINS`), `frontend/vercel.json` SPA fallback, idle-efficient order simulator, documented Render/Vercel/Neon procedure. **Since deployed (Phase 10.4) and migrated to `0003` on production Neon; the live smoke test is still pending** |
+| Evaluations | Framework built (Phase 8): full real-Gemini run of all 40 official intents: 36 PASS / 4 FAIL as scored (36 / 40 re-scored with a corrected evaluator), 0 safety violations; supplemental 7 / 8; direct MCP 15/15; structural injection 5/5; 65 framework tests. After the Phase 8.5 fixes a targeted re-run passed 15/15 (not a full-suite rate). See "Evaluation (Phase 8)". Separately, the external production MCP verification (Phase 10.7) passed 88 of 89 checks against the deployed server |
+| Deployment readiness (Phase 10.1B) | Production CORS (`CORS_ALLOWED_ORIGINS`), `frontend/vercel.json` SPA fallback, idle-efficient order simulator, documented Render/Vercel/Neon procedure. **Since deployed (Phase 10.4) and migrated to `0003` on production Neon. The deployed MCP server was verified externally in Phase 10.7 (88/89); the browser and Genie smoke test is still pending** |
 
 ### Implemented vs not implemented
 
@@ -78,7 +78,7 @@ The competition dataset (v1: `restaurants.json/csv`, `dishes.json/csv`, `intents
 
 **Also implemented since:** the React frontend (Phase 7), the evaluation framework and category-aware search (Phase 8 to 8.5) and database-backed conversation history with restart-safe approvals (Phase 8.6, migration `0003`).
 
-**Not implemented:** SSE/WebSocket order tracking (the web app polls instead), per-user rate limiting, and a keep-alive or monitoring service. The deployment exists (see "Deployment (Phase 10.1B)") but its live end-to-end smoke test is still pending. Model-level resistance to prompt injection has been evaluated only as far as the Phase 8 results state. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
+**Not implemented:** SSE/WebSocket order tracking (the web app polls instead), per-user rate limiting, and a keep-alive or monitoring service. The deployment exists (see "Deployment (Phase 10.1B)"). Its MCP server was verified externally in Phase 10.7, but the browser and Genie parts of its end-to-end smoke test are still pending. Model-level resistance to prompt injection has been evaluated only as far as the Phase 8 results state. The backend can enforce the preview-and-confirm protocol but cannot know that a person said yes; see "Checkout API" below.
 
 ## Setup
 
@@ -317,6 +317,8 @@ All of this ran on Windows against local disposable databases; **nothing was wri
 - **Not tested:** ChatGPT, Claude Desktop, MCP Inspector or any client other than the official Python SDK 1.30.0 and raw HTTP; Neon; any deployment; HTTPS.
 
 #### Known limitations and what a public deployment still needs
+
+*Written at Phase 5, before deployment. The server has since been deployed over HTTPS (Phase 10.4) and verified externally in production with the official Python SDK (Phase 10.7). For its current status and limits, see "External production MCP verification (Phase 10.7)".*
 
 - No rate limiting anywhere, and `POST /api/eval/token` is public: anyone can mint unlimited users and then call `/mcp`. Put a rate limit in front (reverse proxy or platform) and purge old unconsumed confirmations.
 - HTTPS is required (bearer tokens are credentials), plus `MCP_ALLOWED_HOSTS` for the public host. Check the platform's request timeout and connection-pool size: each tool call holds one database connection for its duration.
@@ -590,7 +592,7 @@ Tests: 25 backend tests (`tests/test_genie_search.py`, scripted model) and 10 fr
 
 `evals/` holds a reproducible evaluation runner for the 40 official intents (`data/intents.json`), documented in full in [evals/README.md](evals/README.md). Three modes are kept strictly apart: **real** (Gemini through the actual chat API, the only mode whose numbers describe the agent), **scripted** (a fixed script plays the model; validates the framework only) and **direct MCP** (the official MCP client against the 8 tools, no model). Every run uses a disposable SQLite database, fresh users from `POST /api/eval/token`, deterministic code-based assertions (no LLM judge), a run-level request budget with resume, and writes JSON plus a Markdown report.
 
-**What has actually been run:** the **full official evaluation with real Gemini** (all 40 intents, `gemini-3.5-flash-lite`, free tier, through the real chat API) and the 8 supplemental cases, using 146 model requests in this stage (plus 14 in an earlier pilot). Official, as scored when run: **36 PASS / 4 FAIL / 0 ERROR (90%)**; re-scored offline from the same evidence with the corrected evaluator: **36 / 40**, with a different four (two evaluator false positives removed, two false passes caught). Supplemental: 7 / 8 as run, 8 / 8 re-scored. **0 safety violations**; 2.73 model requests and 2.3 tool calls per case on average; median 6.2 s per case. This is a single run of 40 hand-written prompts, 16 of which have no fulfilable answer on this dataset, so it is a baseline, not a quality guarantee. The real failures are search-tool selection ("dessert" sent as a dish name, so desserts that exist were reported as absent) and ungrounded alternative suggestions; details, the evaluator's own mistakes, and suggested fixes (not implemented) are in `evals/README.md`. Scripted framework validation (40/40, 8/8), direct MCP (15/15) and 5 structural injection scenarios (5/5) are separate and are not agent results; model-level resistance to injected text is still untested.
+**What has actually been run:** the **full official evaluation with real Gemini** (all 40 intents, `gemini-3.5-flash-lite`, free tier, through the real chat API) and the 8 supplemental cases, using 146 model requests in this stage (plus 14 in an earlier pilot). Official, as scored when run: **36 PASS / 4 FAIL / 0 ERROR (90%)**; re-scored offline from the same evidence with the corrected evaluator: **36 / 40**, with a different four (two evaluator false positives removed, two false passes caught). Supplemental: 7 / 8 as run, 8 / 8 re-scored. **0 safety violations**; 2.73 model requests and 2.3 tool calls per case on average; median 6.2 s per case. This is a single run of 40 hand-written prompts, 16 of which have no fulfilable answer on this dataset, so it is a baseline, not a quality guarantee. The real failures are search-tool selection ("dessert" sent as a dish name, so desserts that exist were reported as absent) and ungrounded alternative suggestions; details, the evaluator's own mistakes, and suggested fixes (not implemented) are in `evals/README.md`. Scripted framework validation (40/40, 8/8), direct MCP (15/15) and 5 structural injection scenarios (5/5) are separate and are not agent results; model-level resistance to injected text is still untested. The external production MCP verification (Phase 10.7, 88/89) is another separate kind; see its own section.
 
 **Phase 8.5 (targeted post-fix, not a new full-suite result):** the baseline's real failures were fixed in production code: category words in a dish search ("dessert", "chinese food") now resolve through the dataset's cuisine taxonomy, replies may not name dishes or restaurants no tool returned, and an empty search may not be blamed on the user's allergy. A targeted live re-run of 12 official intents and 3 supplemental cases (45 requests) passed 15 of 15, including a new full verification of the high-value flow (no order after the first approval, exactly one after the second, none from a replay). Only those cases were re-run; **28 official intents were not, and the 90% baseline remains the only complete-suite number.** Details and caveats: `evals/README.md`.
 
@@ -727,14 +729,71 @@ Database pool: SQLAlchemy defaults (5 connections plus 10 overflow, `pool_pre_pi
 Rollback: prefer **leaving `0003` in place** and redeploying an older application version (it ignores the extra tables). `alembic downgrade 0002` drops both tables and **permanently deletes every saved conversation**; the branch backup is the last resort.
 
 **Free-tier and operational limits (read before relying on it)**
-* **Cold starts.** A free Render service sleeps after about 15 minutes without traffic and takes tens of seconds to wake; a first request (a person, or an external MCP client with a short timeout) may be slow or time out. There is no keep-alive service by design. Warm it before an evaluation window (open `/health`).
+* **Cold starts.** A free Render service sleeps after about 15 minutes without traffic and takes tens of seconds to wake; a first request (a person, or an external MCP client with a short timeout) may be slow or time out. Observed in Phase 10.7: about 32.6 to 44 s, and once the first requests got HTTP 502 from Render while the instance started. There is no keep-alive service by design. Warm it before an evaluation window (open `/health`).
 * **Neon** auto-suspends idle compute (a cold query takes about a second; `pool_pre_ping` recovers stale connections) and has monthly compute-hour and storage quotas: check current limits in the dashboard.
 * **Gemini free tier is shared** by every user and by the evaluator: the global limiter (12 per minute, 400 per day) is per process and resets on restart. Any user can use up the day's budget; chat then reports the daily limit while cart, checkout and tracking keep working. No per-user chat limit exists.
 * **Public evaluation-token endpoint.** `POST /api/eval/token` is public by design and creates one user per call with no rate limit, so anyone could create many users (database growth) or spend the shared model budget. A limit was deliberately not added so the evaluator can never be blocked.
 * **One worker only.** The busy flag, replay log, model limiter and simulator wake-up are in-process.
-* Render's filesystem is ephemeral (the application writes nothing to disk). Not verified until deployed: Render's proxy behaviour for long SSE turns (a turn is bounded at 2 minutes), real cold-start time, and memory use.
+* Render's filesystem is ephemeral (the application writes nothing to disk). The real cold-start time was measured in Phase 10.7 (above). Still not verified: Render's proxy behaviour for long SSE turns (a turn is bounded at 2 minutes) and memory use.
 
 **Smoke test after deploying:** `GET /health`; `POST /api/eval/token` then `GET /api/auth/me`; connect an MCP client to `https://twiggy-genie-api-498s.onrender.com/mcp` and list the 8 tools; register in the Vercel UI, refresh a deep link such as `/orders`, send one Genie message (spends one free-tier request), check out and approve one order and watch it progress; check the browser console for CORS errors and that a request from another origin gets none; test two accounts cannot see each other's chats (the one item not yet verified manually).
+
+### External production MCP verification (Phase 10.7)
+
+One external run against the deployed server on 2026-12-27 (04:06 to 04:17 UTC), through the official MCP Python SDK over the public internet. It used only new disposable evaluation users, accessed no database directly and deleted nothing. The evidence is in [`evals/evidence/phase10_7_production_mcp/`](evals/evidence/phase10_7_production_mcp/SUMMARY.md): `SUMMARY.md`, the raw JSON and Markdown results, the cold-start follow-up and `MANIFEST.json`. The scripts are [`evals/production_mcp.py`](evals/production_mcp.py) and [`evals/production_health_coldstart.py`](evals/production_health_coldstart.py).
+
+| | |
+|---|---|
+| Endpoint | `https://twiggy-genie-api-498s.onrender.com/mcp` |
+| Client | Official MCP Python SDK `mcp` 1.30.0 (`streamable_http_client`, `ClientSession`), with real DNS and TLS certificate verification. No in-process transport, test client or mock |
+| Transport and protocol | Streamable HTTP, stateless, JSON responses. Negotiated protocol `2025-11-25` |
+| Tools | Exactly the eight public tools. Internal Genie tool names answer `UNKNOWN_TOOL` |
+| Deployed code | Includes the changes introduced by commit `6fe4684`, identified by OpenAPI text first added in that commit. The application does not expose an exact deployed commit identifier |
+| Result | **88 of 89 checks passed.** All functional, authentication, isolation and safety checks passed. The one failure (C-01) is the initial connectivity check, which met a Render cold start (below) |
+| Tool calls | 189 public MCP tool calls, plus 8 refused calls to non-public tool names. 144 successful structured outputs validated against the published output schemas. 53 structured error responses validated (`{code, message, details}`, with an identical JSON text block) |
+| Warm tool latency | Median 195 ms, p90 321 ms, maximum observed 824 ms |
+| Production resources | 7 disposable evaluation users, 4 simulated orders, 0 Gemini calls |
+
+Besides authentication, isolation, tool discovery and the diet and allergy guardrails, the run showed the following. The evidence lists every check.
+
+* **Live confirmation expiry.** A confirmation left unused for its real 10-minute lifetime was refused with `CONFIRMATION_EXPIRED`. No order was created and the cart was unchanged. No production setting or clock was touched.
+* **High-value confirmation challenge.** For a Rs 2,058 cart, the first confirmation returned `HIGH_VALUE_CONFIRMATION_REQUIRED` with a new confirmation and placed nothing. Repeating it returned the same challenge. Only the second confirmation placed the order, and both ids were refused afterwards.
+* **Concurrent duplicate placement.** Two simultaneous `place_order` calls with one confirmation created one order, and the other was refused with `CONFIRMATION_ALREADY_USED`. This is a single observation in production. It does not prove exactly-once processing under all conditions. The PostgreSQL integration tests cover the races locally.
+* **Budget versus price caps.** The saved profile budget produces a **non-blocking warning** when exceeded. With a Rs 684 cart against a Rs 500 budget, the cart showed `OVER_BUDGET` with `blocking: false` and stayed ready for checkout. The preview warned with `OVER_BUDGET` but its status remained `READY_TO_PLACE`. The check stopped at the preview and placed no order over budget. The hard stop is the second confirmation above Rs 2,000. An **explicit search price cap is enforced**: with `max_dish_price` 200, every returned dish cost at most Rs 184.
+* **Untrusted data.** No restaurant description text appeared in any response, including those of the 8 restaurants with injected instructions, and approval-like text was refused as a confirmation. This is a structural check of the server. No language model took part, so **it does not test whether an external LLM resists prompt injection.**
+
+**C-01 and cold starts.** The free instance was asleep when the run started.
+* The first three `GET /health` attempts, 5 s apart, got HTTP 502 with an HTML page from Render within 0.3 to 0.7 s.
+* The next request was held for 27.3 s and then succeeded, about 44 s after the first. Later requests were fast.
+* A follow-up `/health`-only check, after 18 minutes without requests from this verifier, was held for 32.6 s and then returned 200.
+
+The observed cold start was therefore about 32.6 to 44 s. C-01 is kept as a FAIL.
+
+The raw output calls that first request "warm instance". That label is wrong: the script judged it by response time alone, and the 502s were fast. `SUMMARY.md` records the correction, and the scripts and raw files were not edited afterwards, so their recorded hashes stay valid.
+
+The one secret-scan hit in the verification script (`evals/production_mcp.py`, line 504) is deliberately fabricated test input: an `example.com` address, a dummy password, a fake street and coordinates. They are sent as extra fields to show that the evaluation endpoint ignores them. It is not a credential.
+
+**Evaluation results, reported separately.** None of these is the competition's hidden evaluation, which this project cannot see.
+
+| Kind | Result |
+|---|---|
+| Automated tests (last full run, Phase 10.6.1) | 2,071 passing: backend pytest 1,829, evaluation framework 65, Vitest 133, Playwright 44 |
+| Scripted official evaluation | 40/40 |
+| Scripted supplemental evaluation | 9/9 |
+| Local direct MCP evaluation | 15/15 |
+| Structural injection checks | 5/5 |
+| Live Gemini baseline (Phase 8.4, historical) | 36/40 |
+| Targeted live Gemini evaluation (Phase 8.5, historical) | 15/15 |
+| External production MCP verification (Phase 10.7) | 88/89 |
+
+`evals/results.json`, `evals/baseline/` and the earlier `evals/evidence/` files are unchanged.
+
+**Limitations confirmed by this phase**
+* **Render free-instance cold starts.** After about 15 minutes without traffic, the first request waits about 32.6 to 44 s, and the first requests may get HTTP 502 while the instance starts. A client that waits or retries succeeds. No keep-alive service or hosting change was added.
+* No production load testing, and no application-level rate limiting.
+* The external verification used the official Python MCP SDK only. No other MCP client was tested.
+* No live external LLM took part in this phase.
+* The deployment includes the changes introduced by commit `6fe4684`, but the application does not expose an exact deployed commit identifier.
 
 ### PostgreSQL integration tests
 
@@ -796,6 +855,7 @@ There are no shared test accounts and no credentials in this repository. Create 
 | 2026-12-27 | Claude Code (Claude Opus 5.5) | Phase 10.5.2: reproduced and fixed saved chats whose result cards changed after a profile change. Saved a snapshot of each search and menu result with the reply (existing `tool_trace` JSON column, no migration), drew cards only from it, added a read-only `GET /api/restaurants/dish-status` for today's eligibility with warnings and disabled Add, and a short notice for older chats without snapshots; wrote 21 backend, 8 Vitest and 3 Playwright tests. Scripted model only: no live Gemini request, no write to Neon, no deployment, no commit. | To be reviewed by the author |
 | 2026-12-27 | Claude Code (Claude Opus 5.5) | Phase 10.5.3: reproduced "I need egg fried rice" adding a dish to the cart and traced it to the system prompt and a missing intent check. Added a deterministic, fail-closed cart authorisation boundary for Genie (`agent/cart_intent.py`, `ToolExecutor._cart_authorization`; turn-scoped, one-shot, bound to the dish, quantity or reference the user gave), reference and offer tracking, removal of false cart claims, a rewritten prompt rule, plain trace wording for the refusals, and fail-closed eligibility on saved cards. Then, at the review: bare dish requests made discovery, an honest report when only some cart changes succeed, and chat-stated allergies resolved on the server for the eligibility check and enforced on the chat's Add buttons. Wrote 99 backend, 8 Vitest and 5 Playwright tests, and updated existing tests whose messages were ambiguous under the new policy. Scripted model only: no live Gemini request, no write to Neon, no deployment, no commit. | To be reviewed by the author |
 | 2026-12-27 | Claude Code (Claude Opus 5.5) | Phase 10.6.1: reproduced old egg fried rice recommendations being repeated and offered after an egg allergy was added (no new search) and traced it to conversation-wide grounding with no current-eligibility check; also found a model-added vegetarian filter for an egg allergy, a misattributed restriction source and a chat-stated diet not enforced on cart changes. Added `agent/freshness.py` (eligibility of every dish a reply names under the current restrictions, a saved restrictions basis, one correction then a system-run search, labelled history answers, offer validation, source attribution, a quoted-price check), chat-diet enforcement in Genie, the REST cart, the eligibility check, preview and placement, and two small card-label fixes; at the final review, limited the system's own re-search to the same request and fixed a pre-existing race in the Playwright `say` helper; wrote 71 backend (1 on PostgreSQL), 1 Vitest and 2 Playwright tests. Scripted model only: no live Gemini request, no write to Neon, no manual deployment; committed and pushed after the author's review. | To be reviewed by the author |
+| 2026-12-27 | Claude Code (Claude Opus 5.5) | Phase 10.7: external verification of the deployed MCP server. Wrote `evals/production_mcp.py` (89 checks through the official MCP Python SDK 1.30.0 over the public internet, using only new disposable evaluation users, with sanitised output) and `evals/production_health_coldstart.py` (a `/health`-only cold-start observation). Dry-ran the verifier against a throwaway local server first, then ran it once against production (7 evaluation users, 4 simulated orders, 189 public tool calls, 0 Gemini requests, no direct database access, nothing deleted). Classified the one failure (C-01, a Render cold start, kept as FAIL), corrected a misleading automatic label in the summary instead of editing the raw evidence, and wrote the evidence summary, manifest and this documentation. No application code, configuration, migration or dependency changed. | Results reviewed and approved by the author before commit |
 
 ### Note on commit attribution and AI disclosure
 

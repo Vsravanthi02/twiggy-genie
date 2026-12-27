@@ -12,6 +12,8 @@
 
 Each result file records `mode`, `real_llm` and `kind`; `results.json` keeps them in separate sections, and its top-level `status` follows the **real** run only.
 
+Separately, `production_mcp.py` verifies the **deployed** MCP server from outside (Phase 10.7). It is not a `run_evals.py` mode and never writes `results.json`. See "External production MCP verification (Phase 10.7)" at the end.
+
 ## Setup (PowerShell, from the repo root)
 
 ```powershell
@@ -104,6 +106,8 @@ Expected outcomes follow the dataset, which the framework queries deterministica
 | `harness.py` | The disposable isolated server |
 | `scripted.py` | Scripted model policies (framework validation only) |
 | `mcp_suite.py` | The direct MCP scenarios |
+| `production_mcp.py` | External verification of the deployed MCP server (Phase 10.7): the official MCP SDK over the internet, new disposable evaluation users only, sanitised output. Not a `run_evals.py` mode |
+| `production_health_coldstart.py` | `GET /health`-only observation of a Render cold start (Phase 10.7) |
 | `metrics.py`, `reporting.py` | Aggregation, terminal summary, Markdown reports, `results.json` |
 | `runs/` | Per-mode raw results and reports (failures are kept, never overwritten by a re-run unless you choose the same `--out`) |
 | `tests/test_evals.py` | The framework's own tests |
@@ -229,3 +233,22 @@ Tests: 38 new backend tests (`tests/test_genie_categories.py`; cities, diets, bu
 .\.venv\Scripts\python evals\run_evals.py run --mode real --confirm-live --cases 15,3,8,7,9,17,1 --request-budget 26 --ledger-cap 196 --out evals\runs\real_postfix_regression.json
 ```
 The shared ledger (`runs\live_ledger.json`, not committed) carries the cumulative total across commands; `--ledger-cap` lowers the ceiling and can never raise it. `evals\runs\` is scratch output and is git-ignored; reviewed copies are in `baseline\` and `evidence\`.
+
+## External production MCP verification (Phase 10.7)
+
+`production_mcp.py` checks the deployed server, `https://twiggy-genie-api-498s.onrender.com/mcp`, with the official MCP Python SDK over the public internet.
+* No model is involved, so there are 0 Gemini requests.
+* The database is never accessed directly.
+* Every user is a new disposable evaluation user, and nothing is deleted.
+* Tokens, confirmation ids and e-mail addresses are never written to its output.
+
+The run of 2026-12-27 passed **88 of 89** checks. The one failure, C-01, is a Render cold start and is kept as FAIL. The evidence is in `evidence\phase10_7_production_mcp\`: start with `SUMMARY.md`, and `MANIFEST.json` holds the SHA-256 prefixes of the outputs and both scripts.
+
+This result is reported on its own. It is not a `--mode mcp` result, not an agent result and not the competition's hidden evaluation. It did not test whether an external language model resists prompt injection.
+
+Running it again creates 7 more evaluation users and 4 more simulated orders in production. It takes about 12 minutes, most of it the live wait for a confirmation to expire, so it is not part of routine testing:
+
+```powershell
+.\.venv\Scripts\python evals\production_mcp.py --out evals\runs\production_mcp
+.\.venv\Scripts\python evals\production_health_coldstart.py --out evals\runs\cold_start.json --idle-minutes-before <minutes>
+```

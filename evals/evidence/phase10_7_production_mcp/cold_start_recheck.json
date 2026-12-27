@@ -1,0 +1,83 @@
+{
+  "kind": "cold_start_health_observation",
+  "phase": "10.7",
+  "backend": "https://twiggy-genie-api-498s.onrender.com",
+  "started_at_utc": "2026-12-27T04:36:01+00:00",
+  "attempts": [
+    {
+      "at_s": 0.2,
+      "status": 200,
+      "ms": 32600,
+      "scheme": "https",
+      "http_version": "HTTP/1.1",
+      "is_redirect": false,
+      "headers": {
+        "content-type": "application/json",
+        "server": "cloudflare",
+        "x-render-origin-server": "uvicorn"
+      },
+      "json": {
+        "status": "ok"
+      },
+      "body_start": null
+    }
+  ],
+  "warm": [
+    {
+      "status": 200,
+      "ms": 63,
+      "scheme": "https",
+      "http_version": "HTTP/1.1",
+      "is_redirect": false,
+      "headers": {
+        "content-type": "application/json",
+        "server": "cloudflare",
+        "x-render-origin-server": "uvicorn"
+      },
+      "json": {
+        "status": "ok"
+      },
+      "body_start": null
+    },
+    {
+      "status": 200,
+      "ms": 59,
+      "scheme": "https",
+      "http_version": "HTTP/1.1",
+      "is_redirect": false,
+      "headers": {
+        "content-type": "application/json",
+        "server": "cloudflare",
+        "x-render-origin-server": "uvicorn"
+      },
+      "json": {
+        "status": "ok"
+      },
+      "body_start": null
+    },
+    {
+      "status": 200,
+      "ms": 57,
+      "scheme": "https",
+      "http_version": "HTTP/1.1",
+      "is_redirect": false,
+      "headers": {
+        "content-type": "application/json",
+        "server": "cloudflare",
+        "x-render-origin-server": "uvicorn"
+      },
+      "json": {
+        "status": "ok"
+      },
+      "body_start": null
+    }
+  ],
+  "first_200_after_s": 32.8,
+  "final_ok": true,
+  "requests": 4,
+  "users_created": 0,
+  "orders_created": 0,
+  "mcp_calls": 0,
+  "gemini_calls": 0,
+  "idle_minutes_before_by_this_verifier": 18.4
+}

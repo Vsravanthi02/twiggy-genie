@@ -243,7 +243,7 @@ Responses are the services' own Pydantic models, so the REST and MCP shapes are 
 - `FastMCP` calls `logging.basicConfig` at construction, which sets the root logger's level to WARNING for the whole process (and the SDK logs the content of invalid JSON-RPC requests at warning level).
 - Subclassing `FastMCP.call_tool` relies on an SDK extension point that could change in a later SDK version; the pin and the protocol tests guard it.
 - Stateless JSON means no resumable streams and no server notifications.
-- No OAuth: the competition's per-user Bearer token is the whole scheme. There is no rate limiting (and `/api/eval/token` is public), no purge of old confirmations, no HTTPS handling in the app (terminate TLS in front of it), and nothing has been deployed.
+- No OAuth: the competition's per-user Bearer token is the whole scheme. There is no rate limiting (and `/api/eval/token` is public), no purge of old confirmations, no HTTPS handling in the app (terminate TLS in front of it), and nothing had been deployed at Phase 5. (Since then the server was deployed behind Render's HTTPS in Phase 10.4 and verified externally in Phase 10.7; see "External production verification (Phase 10.7)" below. There is still no rate limiting.)
 
 ## Genie agent (implemented in Phase 6; no schema change)
 
@@ -404,7 +404,7 @@ Created only by `record_preview` / `record_challenge` from real service results;
 
 **Migration safety.** `0003` is additive and is applied manually from a trusted machine against Neon's direct endpoint after a Neon branch backup; the service never migrates or seeds at startup. Rolling the application back does not require downgrading `0003`; a downgrade deletes all saved conversations.
 
-**Known deployment limits.** Cold starts (no keep-alive service), shared global Gemini budget with no per-user chat limit, a public evaluation-token endpoint with no rate limit (so the evaluator is never blocked, at the cost of abuse exposure), single worker, per-process limiter counters. Details and the Render/Vercel settings are in README.md ("Deployment (Phase 10.1B)").
+**Known deployment limits.** Cold starts (no keep-alive service). In Phase 10.7 a cold start took about 32.6 to 44 s, and once the first requests got HTTP 502 from Render while the instance started. Shared global Gemini budget with no per-user chat limit, a public evaluation-token endpoint with no rate limit (so the evaluator is never blocked, at the cost of abuse exposure), single worker, per-process limiter counters. Details and the Render/Vercel settings are in README.md ("Deployment (Phase 10.1B)").
 
 ## Empty-search explanations and alternatives (Phase 10.5.1; no schema change, no new dependency)
 
@@ -469,6 +469,38 @@ end of turn: conv.results_basis = this turn's basis (only if it searched or read
 * Prices: `freshness.with_supported_prices` accepts a quoted amount for one named dish only if it is a real price of that dish or one of its sizes, or a whole multiple up to the cart's quantity limit. Otherwise the amount is replaced from the data or, if that cannot be decided, the sentence is removed. Totals, budgets and approximate amounts are left alone.
 * MCP: the eight tools, their schemas and their results are unchanged.
 
+## External production verification (Phase 10.7; no application, schema or configuration change)
+
+**What runs.** `evals/production_mcp.py` makes 89 checks against the deployed `/mcp`:
+* It uses the official MCP Python SDK 1.30.0 (`streamable_http_client`, `ClientSession`) over the public internet, with TLS certificate verification.
+* The transport is Streamable HTTP, stateless with JSON responses, and the negotiated protocol was `2025-11-25`.
+* Its other requests are:
+  * `GET /health`;
+  * `GET /openapi.json`, to infer the deployed code, since the app exposes no commit id;
+  * the public `POST /api/eval/token`, which creates each disposable user;
+  * read-only `GET /api/auth/me` and `GET /api/orders` with that user's own token, to check the stored profile and count orders;
+  * raw `/mcp` requests that check the transport's status codes.
+* It never calls `/api/chat`, so no model and no Gemini request takes part. It has no database access and deletes nothing.
+* Its output is sanitised as it is written: tokens, confirmation ids and e-mail addresses never reach a file.
+
+`evals/production_health_coldstart.py` observes `GET /health` only. Neither script is a `run_evals.py` mode, and neither writes `results.json`. Their output is in `evals/evidence/phase10_7_production_mcp/`, with a `MANIFEST.json` of SHA-256 prefixes of the outputs and both scripts. The run also records its own script hash, which ties the evidence to the code that produced it.
+
+**Result.** 88 of 89 checks passed, from 189 public tool calls by 7 disposable users, with 4 simulated orders and 0 Gemini calls.
+* 144 successful results validated against the published output schemas, and 53 error results had the `{code, message, details}` shape.
+* Warm tool calls took a median of 195 ms, p90 321 ms and a maximum of 824 ms.
+* The one failure, C-01, is the first `/health` request meeting a Render free-instance cold start: fast HTTP 502s from Render, then a request held about 27 s. It is kept as a FAIL. The script's automatic "warm instance" label for it is wrong, and the evidence summary corrects it without editing the raw files.
+
+**What it confirms about this design.** The service-layer guarantees hold end to end through the deployed MCP layer and Render's proxy:
+* The token is the only identity, so users are isolated.
+* Confirmations are bound to the cart version and single-use, including the high-value second confirmation, and expire on the real clock.
+* Diet and allergen rules apply in search, menu and direct adds.
+* An explicit `max_dish_price` is enforced, while the saved budget only produces a non-blocking warning.
+* Restaurant descriptions never reach a tool result.
+
+One concurrent duplicate placement produced one order. This is one observation and does not prove exactly-once processing under all conditions; the races are covered by the local PostgreSQL tests.
+
+**Not covered.** No load testing; no application-level rate limiting exists; only the Python SDK was tested as a client; no live external LLM took part, so prompt-injection resistance of an external model was not tested. MCP `serverInfo.version` (1.30.0) is the SDK version, not an application version. Details and the separately reported evaluation categories are in README.md ("External production MCP verification (Phase 10.7)").
+
 ## Architecture decisions (all provisional)
 
 1. Business logic lives in `services`; REST and MCP are thin layers over it, so both behave identically.
@@ -476,9 +508,9 @@ end of turn: conv.results_basis = this turn's basis (only if it searched or read
 3. Custom async agent loop rather than an agent framework, to keep the flow explainable (implemented, Phase 6).
 4. SSE for streaming (one-directional, simple; implemented, Phase 6), consumed in the browser through fetch so the Bearer token stays in a header (Phase 7).
 5. Alembic migrations for schema; seed script loads dataset with original IDs.
-6. Deployment: Vercel (frontend) and Render (backend), Neon database; configuration prepared in Phase 10.1B; deployed in Phase 10.4 (backend `https://twiggy-genie-api-498s.onrender.com`, frontend `https://twiggy-genie-two-wheat.vercel.app`), live end-to-end verification still pending.
+6. Deployment: Vercel (frontend) and Render (backend), Neon database; configuration prepared in Phase 10.1B; deployed in Phase 10.4 (backend `https://twiggy-genie-api-498s.onrender.com`, frontend `https://twiggy-genie-two-wheat.vercel.app`). The MCP server was verified externally in production in Phase 10.7 (88 of 89 checks; the failure was a Render cold start). The browser and Genie parts of the end-to-end smoke test are still pending.
 7. Earlier tool results are a historical record: every reply is checked in code against the user's current restrictions, and when fresh results are needed and the model still answers from history, the system repeats the same search itself (never a different one) rather than leaving it to the model (Phase 10.6.1).
 
 ## AI assistance disclosure
 
-This project was built with AI assistance: Claude Code (Claude Sonnet 5.5) generated much of the code, tests and documentation under the author's direction, phase by phase, with the author approving each phase before it was committed. The per-phase record is the "AI usage log" in `README.md`. Early commits carry a `Co-Authored-By` trailer; from 2026-12-24 the author's Claude Code project setting (`.claude/settings.json`) suppresses automatic trailers and footers in commit and PR text. That setting changes commit wording only, not this disclosure.
+This project was built with AI assistance: Claude Code (Claude Sonnet 5.5) generated much of the code, tests and documentation under the author's direction, phase by phase, with the author approving each phase before it was committed. The per-phase record is the "AI usage log" in `README.md`. The log names the model used in each phase; later phases used Claude Opus 5.5. Its latest entry is the Phase 10.7 external production verification: the verification scripts, the evidence summary and the documentation, reviewed and approved by the author before commit. Early commits carry a `Co-Authored-By` trailer; from 2026-12-24 the author's Claude Code project setting (`.claude/settings.json`) suppresses automatic trailers and footers in commit and PR text. That setting changes commit wording only, not this disclosure.

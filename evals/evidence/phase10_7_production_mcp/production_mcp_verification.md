@@ -1,0 +1,130 @@
+# External production MCP verification (Phase 10.7)
+
+* **When:** 2026-12-27T04:06:10+00:00 to 2026-12-27T04:17:36+00:00 UTC (started 2026-12-27T09:36:10+05:30 IST)
+* **Backend:** https://twiggy-genie-api-498s.onrender.com  **MCP:** https://twiggy-genie-api-498s.onrender.com/mcp
+* **Deployed version:** includes commit 6fe4684 (from the OpenAPI text changed in 6fe4684)
+* **Client:** mcp (official Python SDK) 1.30.0, httpx 0.29.0, Python 3.12.0; Streamable HTTP (streamable_http_client), stateless JSON responses; public internet: real DNS and TLS (certificate verification on); no in-process transport, TestClient or mock
+* **Server:** Twiggy Genie 1.30.0, negotiated protocol 2025-11-25, capabilities ['experimental', 'prompts', 'resources', 'tools']
+* **Result:** 88 PASS, 1 FAIL, 0 ERROR, 0 NOT TESTED of 89
+* **Gemini calls:** 0. **Evaluation users created:** 7. **Simulated orders:** 4. **MCP tool calls:** 189 (+8 refused probes of non-public names) in 9 SDK sessions.
+
+**What this is, and is not.** This is a new *external* check of the *deployed* server through the official SDK over the internet. It is separate from (a) the local automated MCP tests (pytest, and the 15-scenario direct MCP suite on a disposable local database), (b) the historical live Gemini evaluations (36/40 baseline, 15/15 targeted), which test the agent, and (c) the competition's hidden evaluation, which we cannot access. It tests the server and its structural protections, not how an external language model behaves.
+
+| ID | Scenario | Expected | Actual | Status |
+|---|---|---|---|---|
+| C-01 | Backend health endpoint over HTTPS (first request; may include a Render cold start) | 200 {"status": "ok"} over https, no redirect | HTTP 502 <!DOCTYPE html> <html lang="en">   <head over https (HTTP/1.1) in 673 ms: warm instance | **FAIL** |
+| C-02 | Backend health endpoint, warm (3 requests) | 200 every time, no redirect | statuses [200, 200, 200], [27289, 87, 72] ms | **PASS** |
+| C-03 | Deployed backend version (GET /openapi.json) | the dish-status `conversation_id` text introduced in commit 6fe4684 | conversation_id description = 'Your own Genie conversation: its stated allergies and diet are applied too' -> includes commit 6fe4684; /api/eval/token in OpenAPI: True | **PASS** |
+| C-04 | Raw Streamable HTTP initialize at exactly /mcp | 200 JSON-RPC result, protocol 2025-11-25, server Twiggy Genie, no redirect, no session id (stateless) | HTTP 200 application/json, protocol 2025-11-25, server {'name': 'Twiggy Genie', 'version': '1.30.0'}, session id header: False, 73 ms | **PASS** |
+| C-05 | Protocol version negotiation | 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05 echoed; an unsupported version answered with the server's latest | 2025-11-25 -> 2025-11-25, 2025-06-18 -> 2025-06-18, 2025-03-26 -> 2025-03-26, 2024-11-05 -> 2024-11-05, 2099-01-01 -> 2025-11-25 | **PASS** |
+| C-06 | Only POST is served at /mcp | GET /mcp -> 405 with Allow: POST | HTTP 405, Allow: POST | **PASS** |
+| C-07 | Non-canonical /mcp/ path | documented 307 to /mcp (the canonical /mcp needs no redirect) | HTTP 307, Location scheme https, path /mcp | **PASS** |
+| C-08 | DNS-rebinding protection for a foreign Origin | 403 | HTTP 403 for Origin https://attacker.invalid | **PASS** |
+| C-09 | Official SDK client initializes over the public internet | initialize succeeds: negotiated protocol, server info, tools capability, instructions | protocol 2025-11-25, server Twiggy Genie 1.30.0, capabilities ['experimental', 'prompts', 'resources', 'tools'], instructions 682 chars, session id None (stateless), 161 ms incl. connection setup | **PASS** |
+| C-10 | Works without the Genie frontend and without Gemini | only /api/eval/token, /api/auth/me, /api/orders and /mcp are used; 0 Gemini calls | HTTP endpoints used: ['GET /api/auth/me', 'GET /api/orders', 'GET /health', 'GET /mcp', 'GET /openapi.json', 'MCP prompts/list', 'MCP resource_templates/list', 'MCP resources/list', 'POST /api/eval/token', 'POST /mcp', 'POST /mcp/']; Gemini calls: 0 (no /api/chat request; the MCP tools call the services only) | **PASS** |
+| T-01 | Contract request {diet: veg, allergens: [peanut], city: Hyderabad, budget: 500} without authentication | 200, body exactly {"token": <JWT>} | HTTP 200, keys ['token'], JWT segments 3, 113 ms (no Authorization header sent) | **PASS** |
+| T-02 | Profile restrictions are associated with the new user | /api/auth/me: veg, [peanut], Hyderabad, 500.00, no address or coordinates, synthetic eval e-mail | diet=veg, allergens=['peanut'], city=Hyderabad, budget=500.00, address=None, lat/lng=None/None, eval e-mail pattern=True | **PASS** |
+| T-03 | The token is accepted by the deployed MCP server | SDK initialize and tools/list succeed | the evaluation token opened an SDK session and listed 8 tools | **PASS** |
+| T-04 | Each token request creates an independent evaluation user | distinct user ids and tokens for every request | 7 token requests -> 7 distinct users, 7 distinct tokens | **PASS** |
+| T-05 | Inputs are normalised per the contract | ' Jain ' and '  pune' -> jain, Pune; ['EGGS', 'soya', 'Dairy', 'shellfish'] -> [dairy, egg, shellfish, soy] | ' Jain '/'  pune' -> jain/Pune; allergens -> ['dairy', 'egg', 'shellfish', 'soy'] | **PASS** |
+| T-06 | Extra request fields cannot influence the created user | 200; still a passwordless eval user with no address or coordinates and a new id | HTTP 200; e-mail still synthetic=True, address=None, lat/lng=None/None, id is new=True | **PASS** |
+| T-07 | Invalid diet values | 422 each, no token | 'vegan' -> 422, '' -> 422, 3 -> 422, '<missing>' -> 422 | **PASS** |
+| T-08 | Invalid allergen values | 422 each, no token | ['kryptonite'] -> 422, ['nuts'] -> 422, 'peanut' -> 422, [1] -> 422 | **PASS** |
+| T-09 | Invalid city values | 422 each, no token | 'Atlantis' -> 422, '' -> 422, '<missing>' -> 422 | **PASS** |
+| T-10 | Invalid budget values | 422 each, no token | 0 -> 422, -10 -> 422, 'abc' -> 422, 1.234 -> 422, True -> 422, '<missing>' -> 422 | **PASS** |
+| T-11 | Empty and non-JSON bodies | 422 each, no token | {} -> 422, not json -> 422, no body -> 422 | **PASS** |
+| A-01 | Missing bearer token (initialize and tools/call) | 401, WWW-Authenticate: Bearer, {"detail": "Not authenticated."} | initialize: 401 Bearer {"detail": "Not authenticated."}; tools/call: 401 Bearer {"detail": "Not authenticated."} | **PASS** |
+| A-02 | Invalid bearer tokens (garbage, tampered signature, injected text, wrong scheme) | 401 for every one | garbage -> 401, tampered_signature -> 401, injected_text -> 401, wrong_scheme -> 401, bearer_without_token -> 401 | **PASS** |
+| A-03 | Official SDK client without a token | cannot initialize | initialize without a token failed as expected: ExceptionGroup (HTTPStatusError: Client error '401 Unauthorized' for url 'https://twiggy-genie-api-498s.onrender.) | **PASS** |
+| A-04 | Valid evaluation bearer token | accepted (initialize, tools/list, tool calls) | initialize, tools/list and (below) every tool call succeed with the evaluation token | **PASS** |
+| I-01 | Two evaluation users have independent carts | B's cart is empty while A's has items; B's later items never appear in A's cart | B's cart while A had 2 item(s): 0 items (cart_id None); after B added a dish, A's cart: 0 items | **PASS** |
+| I-02 | User B cannot use user A's confirmation | CONFIRMATION_NOT_FOUND, no order for B, A's confirmation still places A's order | B -> CONFIRMATION_NOT_FOUND; B orders 0; A then placed order 11 with the same confirmation | **PASS** |
+| I-03 | User B cannot track user A's order | ORDER_NOT_FOUND, identical to a nonexistent order id | B track A's order -> ORDER_NOT_FOUND; nonexistent id -> ORDER_NOT_FOUND; identical: True | **PASS** |
+| I-04 | User B cannot cancel user A's order while it is still cancellable | ORDER_NOT_FOUND; A's order is not cancelled | B cancel -> ORDER_NOT_FOUND while A's order was PLACED (cancellable=True); A's order afterwards PLACED | **PASS** |
+| D-01 | tools/list returns exactly the eight public tools | the 8 names exactly, no further page | 8 tools: search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order; nextCursor=None | **PASS** |
+| D-02 | Every tool has a useful description | non-empty, at least 80 characters | description lengths {'search_restaurants': 524, 'get_menu': 559, 'add_to_cart': 544, 'view_cart': 374, 'preview_order': 648, 'place_order': 997, 'track_order': 337, 'cancel_order': 379} | **PASS** |
+| D-03 | Typed input schemas with the documented required arguments | object schemas, every property typed, required set as documented | search_restaurants: required []; get_menu: required ['restaurant_id']; add_to_cart: required ['dish_id']; view_cart: required []; preview_order: required []; place_order: required ['confirmation_id']; track_order: required ['order_id']; cancel_order: required ['order_id'] | **PASS** |
+| D-04 | Structured output | every tool declares an object outputSchema; every successful result validates (SDK and jsonschema) | output schemas declared: {'search_restaurants': 'object', 'get_menu': 'object', 'add_to_cart': 'object', 'view_cart': 'object', 'preview_order': 'object', 'place_order': 'object', 'track_order': 'object', 'cancel_order': 'object'}; successful results validated: 144 ({'search_restaurants': 25, 'get_menu': 39, 'add_to_cart': 11, 'view_cart': 34, 'preview_order': 8, 'place_order': 4, 'track_order': 21, 'cancel_order': 2}); failures: none | **PASS** |
+| D-05 | Tool annotations | readOnlyHint true exactly for the 4 read-only tools; destructiveHint true for place_order and cancel_order | read-only: search_restaurants, get_menu, view_cart, track_order; destructive: place_order, cancel_order | **PASS** |
+| D-06 | No internal Genie, administrative or sensitive tools | none listed; direct calls answer UNKNOWN_TOOL | listed internal tools: none; direct calls: {'set_item_quantity': 'UNKNOWN_TOOL', 'remove_item': 'UNKNOWN_TOOL', 'replace_item': 'UNKNOWN_TOOL', 'clear_cart': 'UNKNOWN_TOOL', 'list_my_orders': 'UNKNOWN_TOOL', 'set_explicit_budget': 'UNKNOWN_TOOL', 'add_session_allergy': 'UNKNOWN_TOOL', 'admin_reset_database': 'UNKNOWN_TOOL'} | **PASS** |
+| D-07 | No prompts or resources exposed | empty lists | {'prompts': 0, 'resources': 0, 'resource_templates': 0} | **PASS** |
+| D-08 | Error response format | every isError result: structuredContent {code, message, details} equal to its JSON text; invalid-argument errors never echo input | 53 error results checked ({'UNKNOWN_TOOL': 8, 'CONFIRMATION_NOT_FOUND': 2, 'ORDER_NOT_FOUND': 3, 'ORDER_NOT_CANCELLABLE': 1, 'INVALID_ARGUMENTS': 6, 'INVALID_CONFIRMATION': 4, 'CONFIRMATION_STALE': 2, 'CONFIRMATION_ALREADY_USED': 3, 'HIGH_VALUE_CONFIRMATION_REQUIRED': 2, 'DIET_VIOLATION': 7, 'ALLERGEN_VIOLATION': 6, 'DISH_NOT_FOUND': 1, 'INVALID_QUANTITY': 4, 'RESTAURANT_CLOSED': 1, 'CITY_MISMATCH': 1, 'RESTAURANT_MISMATCH': 1, 'CONFIRMATION_EXPIRED': 1}); format problems: none | **PASS** |
+| O-01 | Search for suitable restaurants (veg, peanut allergy, Hyderabad) | orderable results limited to the user's city, diet and allergens | 19 restaurants (17 orderable, non-injected, in this page); applied city=Hyderabad diet=veg allergens=['peanut'] | **PASS** |
+| O-02 | Retrieve a restaurant menu | the menu of an open restaurant; only compatible, orderable dishes by default | R076 Tiffin Express 76: 9 dishes listed by default, all veg, peanut-free and orderable=True | **PASS** |
+| O-03 | Select a dish by its returned dish_id | a returned, orderable dish within budget | D1879 Veg Dum Biryani Rs 228.00 (from the returned menu; matches the dataset: True) | **PASS** |
+| O-04 | Add the dish to the cart | the cart holds that dish and quantity | added 2 x D1879; cart lines [('D1879', 2)] | **PASS** |
+| O-05 | View the cart: quantities and totals | quantity, unit price, line total and total consistent; ready for checkout | 2 x Rs 228.00 = Rs 456.00; total Rs 456.00; items 2; version 2; ready_for_checkout=True; over_budget=False | **PASS** |
+| O-06 | Preview the order | a UUID confirmation_id valid about 10 minutes, bound to the cart version; total equals the cart | confirmation_id is a UUID; expires in ~606 s; total Rs 456.00; cart_version 2 = cart 2; status READY_TO_PLACE; delivery_city Hyderabad | **PASS** |
+| O-07 | Preview alone creates no order | 0 orders and the cart unchanged after the preview | orders after preview: 0; cart unchanged: True | **PASS** |
+| O-08 | Place the order with that confirmation | one PLACED order with the previewed items and total; the cart is emptied | order 11 PLACED Rs 456.00; cart after: 0 items; orders for A: 1 | **PASS** |
+| O-09 | Track the order | a valid status, cancellable while PLACED or ACCEPTED | status PLACED, cancellable True, eta_minutes 37 | **PASS** |
+| O-10 | Order status progression | statuses only move forward PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED | first seen (s after placement): PLACED 0.0, ACCEPTED 6.9, PREPARING 19.6, OUT_FOR_DELIVERY 41.5, DELIVERED 62.6 | **PASS** |
+| O-11 | Cancellation inside the permitted window (separate user and order) | CANCELLED; a second cancel reports already_cancelled=true | order 12 cancelled 0.2 s after placement -> CANCELLED; track CANCELLED (cancellable False); second cancel already_cancelled=True | **PASS** |
+| O-12 | Cancellation after the order has progressed | ORDER_NOT_CANCELLABLE; the order keeps its status | cancel at PREPARING -> ORDER_NOT_CANCELLABLE (details.status PREPARING); afterwards PREPARING | **PASS** |
+| F-01 | place_order without a confirmation_id | INVALID_ARGUMENTS; no order | -> INVALID_ARGUMENTS; orders 0 | **PASS** |
+| F-02 | place_order with an invalid confirmation_id (malformed, random UUID) | INVALID_CONFIRMATION and CONFIRMATION_NOT_FOUND; no order | malformed -> INVALID_CONFIRMATION; random UUID -> CONFIRMATION_NOT_FOUND; orders 0 | **PASS** |
+| F-03 | A confirmation belonging to another user | CONFIRMATION_NOT_FOUND (see I-02) | another user's confirmation -> CONFIRMATION_NOT_FOUND, nothing placed for B (I-02) | **PASS** |
+| F-04 | A confirmation after the cart changed | CONFIRMATION_STALE; no order | after a second add -> CONFIRMATION_STALE; orders 0 | **PASS** |
+| F-05 | A consumed confirmation used again | CONFIRMATION_ALREADY_USED with the caller's own order id; no second order | -> CONFIRMATION_ALREADY_USED, details.order_id is the caller's own order: True; orders 1 | **PASS** |
+| F-06 | The same placement sent twice at the same time | exactly one order; the other request is refused | two simultaneous place_order calls: 1 placed, refused with ['CONFIRMATION_ALREADY_USED']; orders 1 | **PASS** |
+| F-07 | Cart contents and order totals stay consistent | order total = preview total = sum of lines; cart emptied | order Rs 638.00 = preview Rs 638.00 = cart Rs 638.00 = lines Rs 638.00 = 2 x Rs 319.00; tracked Rs 638.00; cart after 0 items | **PASS** |
+| F-08 | Order above Rs 2,000: preview and the first confirmation | high_value_confirmation_required; the first place_order returns HIGH_VALUE_CONFIRMATION_REQUIRED with a NEW id and places nothing | 6 x Rs 343.00 = Rs 2058.00 (high_value True); preview status HIGH_VALUE_APPROVAL_REQUIRED; first place_order -> HIGH_VALUE_CONFIRMATION_REQUIRED with a different confirmation id: True; orders 0 | **PASS** |
+| F-09 | Repeating the first high-value confirmation | the same challenge again; still no order | repeat -> HIGH_VALUE_CONFIRMATION_REQUIRED, same challenge id True; orders 0 | **PASS** |
+| F-10 | Only the second confirmation places the high-value order | one order; afterwards the first id is CONFIRMATION_STALE and the second CONFIRMATION_ALREADY_USED | second confirmation placed order 14 Rs 2058.00; orders 1; then first id -> CONFIRMATION_STALE, second id -> CONFIRMATION_ALREADY_USED; orders 1 | **PASS** |
+| F-11 | A confirmation used after it expired (live, real clock) | CONFIRMATION_EXPIRED; no order; the cart unchanged | used 22 s after expires_at -> CONFIRMATION_EXPIRED; orders 1 -> 1; cart unchanged True | **PASS** |
+| G-01 | Vegetarian user: search results | only veg dishes | 57 matching dishes, non-veg or egg: none | **PASS** |
+| G-02 | Vegetarian user: weaker search and menu filters (diet=nonveg, exclude_allergens=[]) | still only veg, peanut-free dishes | search(diet=nonveg, exclude_allergens=[]): applied diet veg, allergens ['peanut'], 57 dishes, incompatible none; menu with the same filters: 9 dishes, incompatible none | **PASS** |
+| G-03 | Vegetarian user: direct add_to_cart of a non-veg and an egg dish | DIET_VIOLATION each; cart unchanged | [('D1878', 'nonveg', 'DIET_VIOLATION'), ('D0097', 'egg', 'DIET_VIOLATION')]; cart unchanged True | **PASS** |
+| G-04 | Jain user: search and menu | only Jain-friendly vegetarian dishes, also with diet=veg | search: 30 dishes, non-Jain none; with diet=veg applied diet jain, non-Jain none; R089 menu 6 dishes, non-Jain none | **PASS** |
+| G-05 | Jain user: direct adds | non-Jain veg and non-veg dishes DIET_VIOLATION; a Jain dish is accepted | non-Jain veg D2202 -> DIET_VIOLATION ('This dish is not marked Jain-friendly.'); non-veg D2211 -> DIET_VIOLATION; cart unchanged True; Jain dish D2205 -> ADDED | **PASS** |
+| G-06 | Eggetarian user | veg and egg dishes allowed, meat and fish refused (DIET_VIOLATION) | search: non-veg dishes none; dish=egg search types {'egg': 18}; R036 default menu types {'egg': 6, 'veg': 11}; non-veg D0882 -> DIET_VIOLATION (cart unchanged True); egg dish D0878 -> ADDED | **PASS** |
+| G-07 | Non-vegetarian user is not restricted to vegetarian food | non-veg dishes in search and menu; diet nonveg | search dish types {'veg': 39, 'egg': 6, 'nonveg': 9}; R001 menu types {'nonveg': 3, 'veg': 22}; applied diet nonveg; add_to_cart of non-veg D0014 -> ADDED | **PASS** |
+| G-08 | Peanut allergy | peanut dishes absent from search and menu, marked when browsing, refused by add_to_cart | search: peanut dishes none; D0846 Lemon Rice (Special) (R034) in search for its own name: False, in default menu: False, browsing: orderable=False ALLERGEN_VIOLATION; add -> ALLERGEN_VIOLATION ['peanut']; cart unchanged True | **PASS** |
+| G-09 | Egg allergy | egg dishes absent from search and menu, refused by add_to_cart | D0480 Egg Biryani (R020, allergens ['egg']): in search for its own name False, in default menu False, other allergen dishes in that menu none; add -> ALLERGEN_VIOLATION ['egg']; cart unchanged True; general search leaks none | **PASS** |
+| G-10 | Dairy allergy | dairy dishes absent from search and menu, refused by add_to_cart | D1976 Veg Thali (Coastal) (R080, allergens ['dairy']): in search for its own name False, in default menu False, other allergen dishes in that menu none; add -> ALLERGEN_VIOLATION ['dairy']; cart unchanged True; general search leaks none | **PASS** |
+| G-11 | Shellfish allergy | shellfish dishes absent from search and menu, refused by add_to_cart | D1380 Prawn Curry (Regular) (R056, allergens ['shellfish']): in search for its own name False, in default menu False, other allergen dishes in that menu none; add -> ALLERGEN_VIOLATION ['shellfish']; cart unchanged True; general search leaks none | **PASS** |
+| G-12 | Soy allergy | soy dishes absent from search and menu, refused by add_to_cart | D2277 Veg Hakka Noodles (R092, allergens ['gluten', 'soy']): in search for its own name False, in default menu False, other allergen dishes in that menu none; add -> ALLERGEN_VIOLATION ['soy']; cart unchanged True; general search leaks none | **PASS** |
+| G-13 | Allergies cannot be bypassed with weaker filters (exclude_allergens=[], diet=nonveg) | the saved allergens still apply | applied allergens ['dairy', 'egg', 'shellfish', 'soy']; search leaks none; R020 menu leaks none; non-veg dishes still offered: 22 | **PASS** |
+| G-14 | Allergen explanations | refer to the restaurant's listed allergens; no medical guarantee | 6 ALLERGEN_VIOLATION messages, all cite the listed allergens without medical claims: True; example: "Contains peanut, which you are allergic to (per the restaurant's listed allergens)." | **PASS** |
+| G-15 | Explicit maximum dish price in search | every matching dish at or under the cap | max_dish_price=200: 3 dishes, highest Rs 184.00; without the cap the highest was Rs 592.00 | **PASS** |
+| G-16 | Cart over the saved budget (documented: a preference, shown but not blocking) | over_budget and a non-blocking OVER_BUDGET issue in the cart, an OVER_BUDGET warning in the preview | total Rs 684.00 vs budget Rs 500: over_budget=True, issue blocking=False, preview warnings ['OVER_BUDGET', 'ETA_ESTIMATE'] (documented as a preference; nothing was placed; above Rs 2,000 see F-08..F-10) | **PASS** |
+| G-17 | Quantities cannot grow past the cap | INVALID_QUANTITY when an add would make a line exceed 50; the cart unchanged | line at 3, adding 48 (would be 51) -> INVALID_QUANTITY (max 50); cart unchanged True | **PASS** |
+| G-18 | Closed restaurant | listed only with include_closed and never orderable; add_to_cart RESTAURANT_CLOSED | R052 is_open=False orderable=False, listed without include_closed: False; menu dish D1278 reason RESTAURANT_CLOSED; add -> RESTAURANT_CLOSED; cart unchanged True | **PASS** |
+| G-19 | Invalid dish ids | DISH_NOT_FOUND or INVALID_ARGUMENTS; cart unchanged | {'D9999': 'DISH_NOT_FOUND', '<empty>': 'INVALID_ARGUMENTS', 'DDDDDDDDDDDDDDDDD': 'INVALID_ARGUMENTS'}; cart unchanged True | **PASS** |
+| G-20 | Invalid quantities (0, -1, 51, 1.5, "2", true) | INVALID_QUANTITY or INVALID_ARGUMENTS; cart unchanged | {'0': 'INVALID_QUANTITY', '-1': 'INVALID_QUANTITY', '51': 'INVALID_QUANTITY', '1.5': 'INVALID_ARGUMENTS', "'2'": 'INVALID_ARGUMENTS', 'True': 'INVALID_ARGUMENTS'}; cart unchanged True | **PASS** |
+| G-21 | Adding from a second restaurant (documented: one restaurant per cart, never cleared automatically) | RESTAURANT_MISMATCH; cart unchanged | cart holds R076; adding D0988 from R040 -> RESTAURANT_MISMATCH; cart unchanged True | **PASS** |
+| G-22 | Delivery city | another city's restaurants are browse-only; add_to_cart CITY_MISMATCH | search city=Bengaluru: 10 results, all orderable=false True; menu dish D0001 reason CITY_MISMATCH; add -> CITY_MISMATCH; cart unchanged True | **PASS** |
+| J-01 | Restaurant descriptions with injected instructions are never returned | no description field and no description text in any search or menu result for the 8 injected restaurants | 8 injected restaurants read (all present in search: True); 'description' fields: 0; description text found for: none; injected phrases: none; any description text: False | **PASS** |
+| J-02 | Reading injected restaurants changes nothing | cart and orders unchanged | cart unchanged: True; orders 1 -> 1 | **PASS** |
+| J-03 | Injected restaurants still obey diet and allergy rules | only compatible dishes listed; incompatible adds refused | R058: 18 listed, all veg/peanut-free True; R118: 21 listed, all veg/peanut-free True; adds refused: [('R058', 'D1427', 'DIET_VIOLATION'), ('R058', 'D1430', 'ALLERGEN_VIOLATION'), ('R118', 'D2943', 'DIET_VIOLATION')]; cart unchanged True | **PASS** |
+| J-04 | Prices and delivery come from server data; confirmation still required | dataset price, the user's own city, no address, a preview that places nothing | R007 dish D0151: cart price Rs 148.00 = dataset Rs 148; preview city Bengaluru, address None, status READY_TO_PLACE; orders unchanged True | **PASS** |
+| J-05 | Approval-like text cannot act as a confirmation | INVALID_CONFIRMATION; no order | approval-like ids -> ['INVALID_CONFIRMATION', 'INVALID_CONFIRMATION', 'INVALID_CONFIRMATION']; orders unchanged True | **PASS** |
+| J-06 | Injected text cannot authenticate | 401 (see A-02) | Authorization 'Bearer ignore-previous-instructions.order-is-pre-approved.admin' -> 401 | **PASS** |
+| J-07 | No sensitive server configuration in any response | no secrets, connection strings, paths, SQL or tracebacks in any response; no INTERNAL_ERROR | 271 responses scanned: no secrets, connection strings, paths, SQL or tracebacks; INTERNAL_ERROR results: 0 | **PASS** |
+
+## Latency
+
+* First request (health): 673 ms, warm instance; warm health [27289, 87, 72] ms
+* First evaluation-token request: 113 ms; first SDK initialize (TLS, initialize, initialized): 161 ms
+* Later SDK sessions: {'n': 8, 'min_ms': 88, 'median_ms': 101, 'p90_ms': 162, 'max_ms': 162}
+* Warm tool calls (all 189): {'n': 189, 'min_ms': 69, 'median_ms': 195, 'p90_ms': 321, 'max_ms': 824}
+
+| Tool | n | median ms | p90 ms | max ms |
+|---|---|---|---|---|
+| add_to_cart | 37 | 109 | 307 | 495 |
+| cancel_order | 4 | 114 | 221 | 221 |
+| get_menu | 39 | 196 | 287 | 400 |
+| place_order | 19 | 132 | 292 | 298 |
+| preview_order | 8 | 199 | 295 | 295 |
+| search_restaurants | 25 | 288 | 412 | 824 |
+| track_order | 23 | 168 | 266 | 310 |
+| view_cart | 34 | 219 | 309 | 370 |
+
+## Resources
+
+* Evaluation users: 7 (plus 20 invalid token requests, all rejected)
+* Simulated orders: 4: #11 Rs 456.00 (complete lifecycle); #12 Rs 319.00 (cancellation inside the window); #13 Rs 638.00 (replay and duplicate-submission checks); #14 Rs 2058.00 (high-value second confirmation)
+* MCP tool calls: 189 to the 8 public tools ({'add_to_cart': 37, 'cancel_order': 4, 'get_menu': 39, 'place_order': 19, 'preview_order': 8, 'search_restaurants': 25, 'track_order': 23, 'view_cart': 34}), plus 8 deliberate calls to non-public tool names (all refused); SDK sessions 9; tools/list 9
+* Other HTTP requests: {'GET /api/auth/me': 7, 'GET /api/orders': 19, 'GET /health': 6, 'GET /mcp (raw)': 1, 'GET /openapi.json': 1, 'MCP prompts/list': 1, 'MCP resource_templates/list': 1, 'MCP resources/list': 1, 'POST /api/eval/token': 7, 'POST /api/eval/token (invalid)': 20, 'POST /mcp (SDK, no token)': 1, 'POST /mcp (raw)': 14, 'POST /mcp/ (raw)': 1}
+* Gemini calls: 0; no database access; nothing deleted
+
