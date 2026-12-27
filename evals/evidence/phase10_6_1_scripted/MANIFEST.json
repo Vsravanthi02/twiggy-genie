@@ -1,0 +1,28 @@
+{
+  "files_sha256_prefix": {
+    "final_scripted_official.json": "43901c8e8e4be138",
+    "final_scripted_official.md": "4a1ea0c45d43f2e1",
+    "final_scripted_supp.json": "cf8dd06f72a63d57",
+    "final_scripted_supp.md": "e08c057e55f7e6de",
+    "final_mcp.json": "0f76d1af93745ffa",
+    "final_mcp.md": "8f5a82014c5e7b8b",
+    "final_structural.json": "ec38576656763ee5",
+    "final_structural.md": "af71fdddbf912e42",
+    "SUMMARY.md": "f4c540627930fc6b"
+  },
+  "hash_method": "SHA-256 of the committed bytes, first 16 hex characters. The eight run outputs are committed byte for byte with the CRLF line endings the runner wrote on Windows. SUMMARY.md and this manifest use LF.",
+  "result_kind": "scripted and direct MCP results; no language model took part; not a live Gemini result; not the competition's hidden evaluation",
+  "runs": [
+    {"run_id": "980ce99e", "mode": "scripted", "files": ["final_scripted_official.json", "final_scripted_official.md"], "cases": "intent-01..intent-40", "result": "40 of 40 PASS, 0 guardrail violations", "started_at": "2026-12-26T23:49:40+00:00", "finished_at": "2026-12-26T23:50:18+00:00"},
+    {"run_id": "b7ffe548", "mode": "scripted", "files": ["final_scripted_supp.json", "final_scripted_supp.md"], "cases": "S-01..S-09", "result": "9 of 9 PASS, 0 guardrail violations", "started_at": "2026-12-26T23:50:19+00:00", "finished_at": "2026-12-26T23:50:33+00:00"},
+    {"run_id": "6cc9b720", "mode": "mcp", "files": ["final_mcp.json", "final_mcp.md"], "result": "15 of 15 scenarios passed", "finished_at": "2026-12-26T23:50:52+00:00"},
+    {"run_id": "cf37350c", "mode": "structural", "files": ["final_structural.json", "final_structural.md"], "result": "5 of 5 scenarios passed", "finished_at": "2026-12-26T23:51:04+00:00"}
+  ],
+  "source": {
+    "recorded_agent_source": {"git_head": "d296832", "backend_app_uncommitted_changes": true, "backend_app_working_tree_sha256": "725112821fa327ec"},
+    "backend_app_sha256_lf_line_endings": "430b5ac96e004b7b",
+    "commits_with_the_same_backend_app": ["6fe4684", "cc6688c"],
+    "backend_app_git_tree": "24a374da0abc8f70b08dc1a6c179907538255d59",
+    "evals_framework_last_changed_in": "bf182e9"
+  }
+}
