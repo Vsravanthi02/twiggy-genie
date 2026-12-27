@@ -437,6 +437,38 @@ model tool call ──> ToolExecutor._policy ──> _cart_authorization(name, a
 * When no cart change succeeded, `constraints.without_cart_claims` removes reply sentences that claim one and appends a fixed note, so a refused call can never be reported as done. When only some succeeded, `constraints.with_cart_outcome` replaces the claims with what the services did, what was not done (with the reason) and the resulting cart, from `TurnState.cart_log`.
 * MCP and REST are unchanged: the boundary lives in Genie's executor, not in `cart_service`, because MCP and REST calls are already explicit structured actions from the client.
 
+## Recommendation freshness and restriction safety (Phase 10.6.1; no schema change, no new dependency)
+
+Earlier tool results stay in the model's context and the grounding check accepts any name an earlier tool returned, so a reply could repeat dishes that no longer fit after a profile change. Earlier results are now treated as a historical record. `agent/freshness.py` (deterministic, Genie only) checks every final reply after the false-claim guard and before grounding:
+
+```
+final reply ──> dish_mentions(reply)   per sentence: restaurant names removed first, longest dish names first;
+                                       option / offer, or named as unavailable / as said earlier
+            ──> dishes not returned by THIS turn's tools (TurnState.fresh_names)
+                  ──> evaluate(): the cart's guardrails against Restrictions(stored diet + allergens,
+                                  chat allergens / diet / total budget, delivery city, restaurant open)
+            ──> a history question?  stale dishes labelled with reason and source; their offers dropped
+            ──> fresh results needed?  no search this turn AND (restrictions changed since conv.results_basis and the
+                                       message repeats conv.last_search, OR the user asks to search again,
+                                       OR a stale dish is presented as an option)
+                  first time: one correction to the model (one more request, inside the step limit)
+                  again, and same_request(message, conv.last_search) (nothing beyond its own words, restrictions, numbers):
+                              ToolExecutor.execute(search_restaurants(rerun_args), initiated_by="fallback")
+                              ──> render_refreshed(search_log) + the usual empty-search explanation
+                  again, a NEW search asked for: UNAVAILABLE_TEXT (never the old results, never a different search)
+                  otherwise:  stale sentences removed, one note says why
+            ──> without_misattributed ──> with_supported_prices ──> grounding ──> … ──> _with_explanation (without_restated)
+end of turn: conv.results_basis = this turn's basis (only if it searched or read a menu); _validate_offer drops an offer of a dish that fails
+```
+
+* `results_basis` (the restrictions the shown results were produced under) and `last_search` (the last primary search's own filters) are saved in the conversation's existing `context` JSON (`conversation_repo._apply_state`), so the check works after a restart. A restored chat with earlier results but no basis is treated as changed.
+* At the start of a turn the user's profile is loaded and compared with the basis; a change is also announced in that turn's system instruction. `rerun_args` keeps only the search's own filters (`RERUN_KEYS`, applied again even to a restored conversation, so no diet, allergen or Jain filter is ever replayed); the city is taken from today's profile unless the message names it, and a budget stated in the chat replaces the earlier price limit. The re-search is an ordinary `ToolExecutor.execute` call, so the tool budget, `MAX_SEARCHES_PER_TURN`, argument validation and the session filters all apply; the correction is an ordinary `llm.generate` call, so it passes the free-tier limiter, is counted in `llm_requests` (and so in the evaluation ledger) and stays inside `max_llm_calls_per_turn`.
+* `ToolExecutor._with_session_filters` no longer passes the model's `diet`: only `conv.request_diet`, read from the user's own messages, narrows a search (the stored diet is applied by the search service as before), and the empty-search diagnosis receives the same value.
+* A chat's diet is enforced like its allergies. Genie: `_precheck_cart_change` (add, replace) and `cart_constraint_problem` (preview, placement) refuse with `SESSION_DIET_CONFLICT`. REST: `cart_service.conversation_restrictions` reads the allergies and diet of the caller's own conversation (404 `CONVERSATION_NOT_FOUND` otherwise); `add_item` refuses with 409 `DIET_VIOLATION` (`source: conversation`) inside its locked operation and `menu_service.dish_status` reports the same reason. Without `conversation_id` (MCP, plain REST) nothing changes, and the stored profile is never modified.
+* Attribution: `search_diagnosis.allergen_sources`, `allergen_clause` and `diet_clause` name the profile, the chat or both for each restriction; `ToolOutcome.restrictions` adds `restrictions_applied` to the result the model sees for search and menu calls (never to MCP or REST results); `freshness.without_misattributed` removes a model sentence that names the wrong source.
+* Prices: `freshness.with_supported_prices` accepts a quoted amount for one named dish only if it is a real price of that dish or one of its sizes, or a whole multiple up to the cart's quantity limit. Otherwise the amount is replaced from the data or, if that cannot be decided, the sentence is removed. Totals, budgets and approximate amounts are left alone.
+* MCP: the eight tools, their schemas and their results are unchanged.
+
 ## Architecture decisions (all provisional)
 
 1. Business logic lives in `services`; REST and MCP are thin layers over it, so both behave identically.
@@ -445,6 +477,7 @@ model tool call ──> ToolExecutor._policy ──> _cart_authorization(name, a
 4. SSE for streaming (one-directional, simple; implemented, Phase 6), consumed in the browser through fetch so the Bearer token stays in a header (Phase 7).
 5. Alembic migrations for schema; seed script loads dataset with original IDs.
 6. Deployment: Vercel (frontend) and Render (backend), Neon database; configuration prepared in Phase 10.1B; deployed in Phase 10.4 (backend `https://twiggy-genie-api-498s.onrender.com`, frontend `https://twiggy-genie-two-wheat.vercel.app`), live end-to-end verification still pending.
+7. Earlier tool results are a historical record: every reply is checked in code against the user's current restrictions, and when fresh results are needed and the model still answers from history, the system repeats the same search itself (never a different one) rather than leaving it to the model (Phase 10.6.1).
 
 ## AI assistance disclosure
 

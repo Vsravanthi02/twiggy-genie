@@ -98,6 +98,9 @@ function EligibilityNotice({ e }: { e: Eligibility }) {
   return null
 }
 
+/** Phase 10.6.1: the chips say what THIS reply searched with; whether a dish can be ordered now is shown on each dish (from today's profile and chat). */
+const HISTORY_CAPTION = 'Filters used for this reply (what you can order now is shown on each dish):'
+
 export function SnapshotSearchResults({ snapshot, args, kind }: { snapshot: ResultSnapshot; args: Record<string, unknown>; kind?: ResultKind }) {
   const results = snapshot.results ?? []
   const ids = results.flatMap((r) => r.matching_dishes.map((d) => d.dish_id))
@@ -107,12 +110,12 @@ export function SnapshotSearchResults({ snapshot, args, kind }: { snapshot: Resu
   }
   return (
     <section aria-label="Restaurant results" className="space-y-2.5">
-      <p className="flex items-center gap-1.5 text-xs font-medium text-muted"><Store className="size-3.5" aria-hidden="true" />Showing {results.length} of {snapshot.total} restaurants that fit these filters</p>
-      <FilterChips args={args} />
+      <p className="flex items-center gap-1.5 text-xs font-medium text-muted"><Store className="size-3.5" aria-hidden="true" />Showing {results.length} of {snapshot.total} restaurants that matched these filters when this reply was made</p>
+      <FilterChips args={args} caption={HISTORY_CAPTION} />
       {snapshot.applied?.dish_category && <p className="text-xs text-muted">“{String(args.dish)}” was understood as a food category: showing dishes from {snapshot.applied.dish_category} restaurants.</p>}
       {matchedByNameOnly(args) && <p className="text-xs text-muted">These restaurants were matched by NAME. A restaurant's name does not tell you what it serves, so the dishes below are its top-rated dishes that fit your limits, not a match for a dish name.</p>}
       <EligibilityNotice e={eligibility} />
-      {results.map((r) => <RestaurantCard key={r.restaurant_id} r={r} kind={kind} current={(id, price) => eligibilityFor(eligibility, id, price)} />)}
+      {results.map((r) => <RestaurantCard key={r.restaurant_id} r={r} kind={kind} historical current={(id, price) => eligibilityFor(eligibility, id, price)} />)}
     </section>
   )
 }
@@ -126,7 +129,7 @@ export function SnapshotMenuResults({ snapshot, args }: { snapshot: ResultSnapsh
     <section aria-label={`Menu of ${restaurant.name}`} className="rounded-xl border border-line bg-white p-3.5">
       <h3 className="flex items-center gap-2 font-bold"><Drumstick className="size-4 text-brand-700" aria-hidden="true" />{restaurant.name} <span className="text-xs font-normal text-muted">· {restaurant.cuisine}</span></h3>
       <p className="mt-0.5 text-xs font-medium text-muted">Menu of one restaurant, shown only for the limits below. This is not a list of recommendations.</p>
-      <FilterChips args={args} />
+      <FilterChips args={args} caption={HISTORY_CAPTION} />
       {items.length > 0 && <div className="mt-2"><EligibilityNotice e={eligibility} /></div>}
       {items.length === 0 ? <p className="mt-2 text-sm text-muted">No dishes here fit your preferences with those filters.</p> : (
         <ul className="mt-1 divide-y divide-line">

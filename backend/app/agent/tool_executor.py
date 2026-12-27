@@ -22,15 +22,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app.agent import confirmation_gate as gate
-from app.agent import cart_intent, constraints, conversation_repo, grounding
+from app.agent import cart_intent, constraints, conversation_repo, freshness, grounding
 from app.agent.conversation import Conversation
 from app.agent.llm_client import LlmFunctionCall
 from app.agent.tool_registry import Registry, ToolKind, ToolSpec
+from app.guardrails.dietary import check_diet
 from app.models import Dish
 from app.services import cart_service, order_service, search_diagnosis
 from app.services.food_taxonomy import CATEGORY_ALIASES
 from app.services.restaurant_service import load_user
 from app.services.errors import CommerceError
+from app.services.search_diagnosis import DIET_WORDS
 
 MCP_BASE = "http://127.0.0.1:8000"  # never contacted: requests go through an in-process ASGI transport (see McpConnection)
 MCP_CALL_TIMEOUT = timedelta(seconds=30)
@@ -137,6 +139,12 @@ class TurnState:
     cart_refused: bool = False  # a cart change the user did not ask for was refused in this turn
     cart_log: list[dict] = field(default_factory=list)  # every Genie cart call this turn, in order: tool, dish ids, quantity, ok, error code
     dish_names: dict[str, str] = field(default_factory=dict)  # names of the dishes those calls touched (from the services, never from the model)
+    # Phase 10.6.1: freshness. What THIS turn's tools returned, and the restrictions those results were produced under.
+    fresh_names: set[str] = field(default_factory=set)  # lowercase dish and restaurant names returned by a tool in this turn
+    searched: bool = False  # a search or a menu succeeded in this turn
+    profile: dict | None = None  # the stored diet, allergens and city, read once at the start of the turn
+    basis_changes: list[str] = field(default_factory=list)  # what changed since the results this conversation saw last
+    results_basis: dict | None = None  # the restrictions this turn's latest search or menu ran under
     metrics: dict = field(default_factory=lambda: {"tools": [], "confirmation_gate_rejections": 0})
 
 
@@ -152,6 +160,7 @@ class ToolOutcome:
     meta: dict | None = None  # display-safe metadata about a search (role, total, diagnosis); sent with tool_completed and saved in the trace
     extra: dict = field(default_factory=dict)  # grounded additions shown to the model (diagnosis, related_results)
     snapshot: dict | None = None  # Phase 10.5.2: what the result cards show, saved with the reply (never shown to the model)
+    restrictions: dict | None = None  # Phase 10.6.1: where each applied restriction comes from (profile or this chat), shown to the model
 
     def for_model(self) -> dict:
         if not self.ok:
@@ -160,6 +169,8 @@ class ToolOutcome:
         if self.name == "search_restaurants" and isinstance(result, dict) and result.get("total") == 0:
             result.update(self.extra)
             result["note"] = EMPTY_SEARCH_NOTE
+        if self.restrictions and isinstance(result, dict):
+            result["restrictions_applied"] = self.restrictions
         return {"ok": True, "result": result}
 
 
@@ -217,8 +228,8 @@ class ToolExecutor:
         self._factory, self.conv, self.turn, self.mcp, self.registry = session_factory, conv, turn, mcp, registry
 
     # ------------------------------------------------------------------------------------------------ entry point
-    async def execute(self, call: LlmFunctionCall) -> ToolOutcome:
-        outcome = await self._execute(call)
+    async def execute(self, call: LlmFunctionCall, initiated_by: str | None = None) -> ToolOutcome:
+        outcome = await self._execute(call, initiated_by)
         spec = self.registry.specs.get(call.name)
         if spec is not None and spec.kind is ToolKind.CART_MUTATION:  # what really happened, for an honest reply when only part of it worked
             args = call.args if isinstance(call.args, dict) else {}
@@ -227,7 +238,7 @@ class ToolExecutor:
                                        "code": None if outcome.ok else (outcome.payload or {}).get("code") if isinstance(outcome.payload, dict) else "UNKNOWN"})
         return outcome
 
-    async def _execute(self, call: LlmFunctionCall) -> ToolOutcome:
+    async def _execute(self, call: LlmFunctionCall, initiated_by: str | None = None) -> ToolOutcome:
         name, turn = call.name, self.turn
         spec = self.registry.specs.get(name)
         if spec is None:
@@ -251,7 +262,7 @@ class ToolExecutor:
         if refusal is not None:
             return self._reject(name, spec, refusal["code"], refusal["message"])
         turn.tool_calls += 1
-        turn.emit("tool_started", call_id=call.id or f"{name}-{turn.tool_calls}", name=name, arguments=args)
+        turn.emit("tool_started", call_id=call.id or f"{name}-{turn.tool_calls}", name=name, arguments=args, **({"initiated_by": initiated_by} if initiated_by else {}))
         started = time.monotonic()
         mutating = spec.kind in (ToolKind.CART_MUTATION, ToolKind.PREVIEW, ToolKind.CANCEL)
         turn.mutation_in_flight = mutating
@@ -266,6 +277,8 @@ class ToolExecutor:
             await self._classify_search(args, outcome)
         if ok:
             outcome.snapshot = await self._snapshot(name, payload)
+            if name in ("search_restaurants", "get_menu"):
+                outcome.restrictions = freshness.applied_sources(freshness.restrictions(turn.profile, self.conv))
         self._after(spec, args, outcome, call)
         if ok and name == "search_restaurants" and outcome.meta and outcome.meta.get("total") == 0 and outcome.meta.get("role") == "primary":
             await self._related_search(args, outcome)
@@ -482,15 +495,21 @@ class ToolExecutor:
     def _with_session_filters(self, name: str, args: dict) -> dict:
         """What the user stated in this conversation is applied to EVERY search and menu call, whatever the model passed, so it cannot be lost
         between steps: stated allergies are added, an explicitly requested diet narrows the stored one (never broadens it), and a stated total
-        budget caps the price of any single dish (no dish dearer than the whole budget can ever fit)."""
+        budget caps the price of any single dish (no dish dearer than the whole budget can ever fit).
+
+        Phase 10.6.1: the diet filter is ONLY the diet the user asked for in this chat (`request_diet`, read from their own words). A diet the model adds on
+        its own is dropped: an egg allergy is not a request for vegetarian food, so it must not silently narrow the results (the stored profile diet is
+        applied by the backend anyway, and the allergy by `exclude_allergens`)."""
         if name not in ("search_restaurants", "get_menu"):
             return args
         conv, out = self.conv, dict(args)
         if conv.session_allergens:
             out["exclude_allergens"] = sorted(set(args.get("exclude_allergens") or []) | conv.session_allergens)
-        diet = constraints.stricter_diet(args.get("diet"), conv.request_diet)
-        if diet is not None:
-            out["diet"] = diet
+        out.pop("diet", None)
+        if conv.request_diet is not None:
+            out["diet"] = conv.request_diet
+        if name == "get_menu" and "jain_only" in out:
+            out["jain_only"] = conv.request_diet == "jain"  # the same rule for the menu's own Jain switch
         if conv.explicit_budget is not None:
             key = "max_dish_price" if name == "search_restaurants" else "max_price"
             given = constraints.to_decimal(args.get(key)) if args.get(key) is not None else None
@@ -580,7 +599,7 @@ class ToolExecutor:
         def work():
             with factory() as db:
                 return search_diagnosis.diagnose(db, load_user(db, conv.user_id), dish=dish, city=city, session_allergens=set(conv.session_allergens),
-                                                 request_diet=constraints.stricter_diet(args.get("diet"), conv.request_diet), max_price=max_price)
+                                                 request_diet=conv.request_diet, max_price=max_price)  # only the user's own stated diet is "from this chat"
 
         try:
             diag = await anyio.to_thread.run_sync(work)
@@ -627,6 +646,7 @@ class ToolExecutor:
             empty["related_total"] = total
             if total > 0:
                 grounding.collect_names(data, self.conv.seen_names)
+                grounding.collect_names(data, turn.fresh_names)
                 self.conv.known_restaurant_ids.update(r["restaurant_id"] for r in data.get("results", []))
                 turn.search_log.append({"args": relaxed, "role": "alternative", "total": total, "applied": data.get("applied", {}), "results": [
                     {"name": r["name"], "dishes": [{"name": d["name"], "price": d["price"], "veg_type": d["veg_type"]} for d in r.get("matching_dishes", [])[:3]]}
@@ -646,14 +666,19 @@ class ToolExecutor:
                 dishes = {}
                 if dish_ids:
                     for d in db.scalars(select(Dish).where(Dish.id.in_(dish_ids))):
-                        dishes[d.id] = {"name": d.name, "price": Decimal(d.price), "allergens": d.allergens}
+                        dishes[d.id] = {"name": d.name, "price": Decimal(d.price), "allergens": d.allergens, "veg_type": d.veg_type, "jain_friendly": d.jain_friendly}
                 return cart, dishes
 
         return await anyio.to_thread.run_sync(work)
 
+    def _chat_diet_problem(self, dish: dict) -> bool:
+        """Phase 10.6.1: a diet the user asked for in THIS chat ("Jain only") binds cart changes too, not only searches (fail safe on unreadable data)."""
+        diet = self.conv.request_diet
+        return diet is not None and not check_diet(diet, dish.get("veg_type"), dish.get("jain_friendly")).ok
+
     async def _precheck_cart_change(self, name: str, args: dict) -> dict | None:
         conv = self.conv
-        if not conv.session_allergens and conv.explicit_budget is None:
+        if not conv.session_allergens and conv.explicit_budget is None and conv.request_diet is None:
             return None  # nothing stated by the user beyond the stored profile, which the backend enforces itself
         new_id = args.get("dish_id") if name == "add_to_cart" else args.get("new_dish_id") if name == "replace_item" else None
         cart, dishes = await self._read([new_id] if new_id else [])
@@ -663,6 +688,9 @@ class ToolExecutor:
             if conflict:
                 return error_payload("SESSION_ALLERGEN_CONFLICT", f"{new['name']} contains {', '.join(conflict)}, which the user said to avoid. It was not added. Offer a different dish.",
                                      dish_id=new_id, allergens=conflict)
+            if self._chat_diet_problem(new):
+                return error_payload("SESSION_DIET_CONFLICT", f"{new['name']} does not fit the {DIET_WORDS.get(conv.request_diet, conv.request_diet)} diet the user asked for in this chat. "
+                                     "It was not added. Offer a dish that fits.", dish_id=new_id, diet=conv.request_diet)
         if conv.explicit_budget is None:
             return None
         items = {i["dish_id"]: i for i in cart["items"]}
@@ -685,9 +713,9 @@ class ToolExecutor:
         return None
 
     async def cart_constraint_problem(self) -> dict | None:
-        """Check the WHOLE current cart against the user's stated allergies and budget (used before a preview and before placement)."""
+        """Check the WHOLE current cart against the user's stated allergies, diet (Phase 10.6.1) and budget (used before a preview and before placement)."""
         conv = self.conv
-        if not conv.session_allergens and conv.explicit_budget is None:
+        if not conv.session_allergens and conv.explicit_budget is None and conv.request_diet is None:
             return None
         cart, _ = await self._read([])
         _, dishes = await self._read([i["dish_id"] for i in cart["items"]])
@@ -695,6 +723,11 @@ class ToolExecutor:
                if i["dish_id"] in dishes and (c := constraints.allergen_conflicts(conv.session_allergens, dishes[i["dish_id"]]["allergens"]))]
         if bad:
             return error_payload("SESSION_ALLERGEN_CONFLICT", "The cart contains a dish with an allergen the user said to avoid. Remove or replace it before checkout.", items=bad)
+        off_diet = [{"dish_id": i["dish_id"], "name": i["name"]} for i in cart["items"] if i["dish_id"] in dishes and self._chat_diet_problem(dishes[i["dish_id"]])]
+        if off_diet:
+            word = DIET_WORDS.get(conv.request_diet, conv.request_diet)
+            return error_payload("SESSION_DIET_CONFLICT", f"The cart contains {', '.join(i['name'] for i in off_diet)}, which does not fit the {word} diet the user asked for in this chat. "
+                                 "Remove or replace it before checkout.", items=off_diet, diet=conv.request_diet)
         if conv.explicit_budget is not None and Decimal(cart["total"]) > conv.explicit_budget:
             return error_payload("BUDGET_EXCEEDED", f"The cart total {cart['total']} is above the user's stated budget of {conv.explicit_budget:.2f}. Ask the user how to proceed.",
                                  total=cart["total"], budget=f"{conv.explicit_budget:.2f}")
@@ -755,6 +788,13 @@ class ToolExecutor:
         turn.emit("tool_completed", call_id=call_id, name=name, ok=True, duration_ms=outcome.duration_ms, summary=summarize(name, outcome.payload),
                   **({"outcome": outcome.meta} if outcome.meta else {}), **({"snapshot": snap} if snap else {}))
         grounding.collect_names(data, conv.seen_names)
+        grounding.collect_names(data, turn.fresh_names)
+        if name in ("search_restaurants", "get_menu"):
+            turn.searched = True
+            if turn.profile is not None:
+                turn.results_basis = freshness.basis(turn.profile, conv)
+        if name == "search_restaurants" and (outcome.meta or {}).get("role") == "primary" and isinstance(call.args, dict):
+            conv.last_search = freshness.last_search_args(call.args)  # what was searched for (the user's request), never the restriction filters
         if spec.kind is ToolKind.CART_MUTATION:
             self._consume_grant(name, args)
             if gate.invalidate(conv, "CART_CHANGED"):

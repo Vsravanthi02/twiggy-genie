@@ -128,11 +128,12 @@ def dish_status(db: Session, user_id: int, dish_ids: list[str], exclude_allergen
     for example ones stated in the chat), the restaurant open now and in today's delivery city, and today's price. It only reports; the cart and
     checkout still enforce everything themselves, so this can never make an incompatible dish orderable.
     """
-    from app.services.cart_service import conversation_allergens  # local import: cart_service is the owner of the add-time rules
+    from app.services.cart_service import chat_diet_reason, conversation_restrictions  # local import: cart_service is the owner of the add-time rules
 
     user = load_user(db, user_id)
     # Phase 10.5.3: a chat's own allergies are read from the caller's own conversation on the server; what the client sends can only ADD to them.
-    stated = conversation_allergens(db, user_id, conversation_id) if conversation_id is not None else []
+    # Phase 10.6.1: so is the diet asked for in that chat ("Jain only"); it only ever narrows.
+    stated, chat_diet = conversation_restrictions(db, user_id, conversation_id) if conversation_id is not None else ([], None)
     allergens = sorted(set(user.allergens or []) | set(parse_allergen_filter(exclude_allergens)) | set(stated))
     out: list[dict] = []
     for dish_id in list(dict.fromkeys(i for i in dish_ids if isinstance(i, str) and i))[:MAX_STATUS_IDS]:
@@ -144,6 +145,8 @@ def dish_status(db: Session, user_id: int, dish_ids: list[str], exclude_allergen
         restaurant = db.get(Restaurant, dish.restaurant_id)
         check = check_dish(user.diet, allergens, dish)
         reason = check.reason()
+        if reason is None and (why := chat_diet_reason(chat_diet, dish)) is not None:
+            reason = {"code": ErrorCode.DIET_VIOLATION, "message": why, "conflicting_allergens": []}
         if reason is None and not restaurant.is_open:
             reason = {"code": ErrorCode.RESTAURANT_CLOSED, "message": f"{restaurant.name} is closed right now.", "conflicting_allergens": []}
         elif reason is None and restaurant.city != user.city:

@@ -172,6 +172,18 @@ describe('snapshot cards', () => {
     expect(viewerKey(alice)).not.toBe(viewerKey({ ...alice, city: 'Pune' }))
   })
 
+  // Phase 10.6.1: the card says what THIS reply matched (not what fits today), and quotes "from ₹X" only for a price it actually shows.
+  it('labels the saved filters as the reply\'s own and never quotes a summary price that no shown dish has', async () => {
+    stub([ok('D1', '180.00'), ok('D2', '200.00')])
+    const hidden = { ...snapshot, results: [{ ...rest('R1', 'Wok Express 3', [dish('D1', 'Egg Fried Rice', '180.00'), dish('D2', 'Schezwan Fried Rice', '200.00')]), eligible_dish_count: 5, min_eligible_price: '150.00' }] }
+    wrap(<SnapshotSearchResults snapshot={hidden} args={{ dish: 'fried rice', diet: 'veg' }} />)
+    expect(screen.getByText(/Filters used for this reply/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Filters applied')).toHaveTextContent('Vegetarian only')
+    expect(screen.getByText(/^5 dishes matched when this reply was made, cheapest ₹150(\.00)? \(not shown\)$/)).toBeInTheDocument()
+    expect(screen.getByText(/restaurants that matched these filters when this reply was made/)).toBeInTheDocument()
+    await screen.findAllByRole('button', { name: /Add .* to cart/ })
+  })
+
   it('says plainly when the saved search found nothing', () => {
     stub([])
     wrap(<SnapshotSearchResults snapshot={{ kind: 'search', total: 0, results: [] }} args={{ dish: 'x' }} />)

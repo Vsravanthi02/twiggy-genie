@@ -174,6 +174,7 @@ _NOT_A_FAILURE = {"CART_MUTATION_ALREADY_DONE"}  # the change WAS made, earlier 
 _UNREQUESTED = {"CART_MUTATION_NOT_AUTHORIZED", "CART_REFERENCE_AMBIGUOUS"}  # the user never asked for it: nothing to report as "not done"
 _WHY = {
     "ALLERGEN_VIOLATION": "it conflicts with your allergy settings", "SESSION_ALLERGEN_CONFLICT": "it contains something you said to avoid",
+    "SESSION_DIET_CONFLICT": "it does not fit the diet you asked for in this chat",
     "DIET_VIOLATION": "it does not match your dietary preference", "RESTAURANT_CLOSED": "the restaurant is closed right now",
     "CITY_MISMATCH": "the restaurant is outside your delivery city", "RESTAURANT_MISMATCH": "your cart has dishes from a different restaurant",
     "DISH_NOT_FOUND": "that dish is not available", "CART_ITEM_NOT_FOUND": "it is not in your cart", "BUDGET_WOULD_BE_EXCEEDED": "it would go over your budget",

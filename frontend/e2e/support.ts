@@ -50,7 +50,11 @@ export async function cart(request: APIRequestContext, token: string): Promise<{
   return (await (await request.get(`${BACKEND}/api/cart`, authed(token))).json()) as never
 }
 
+/** Send a chat message once the composer is ready. While a turn is still finishing (its text may already be on screen), the composer shows
+ *  "Stop waiting for Genie" and ignores Enter; "Send message" is back only when the turn has ended. Waiting for it makes consecutive messages
+ *  deterministic instead of racing the end of the previous turn. */
 export async function say(page: Page, text: string): Promise<void> {
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible()
   const box = page.getByLabel('Message Genie')
   await box.fill(text)
   await box.press('Enter')

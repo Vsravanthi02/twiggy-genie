@@ -78,6 +78,9 @@ class Conversation:
     offer: dict | None = None  # Genie's offer to add ONE specific dish, valid only for the very next user message
     last_cart_dish: str | None = None  # the dish the latest successful Genie cart change touched ("make it two", "add one more")
     last_cart_turn: int = 0  # the turn of that change
+    # Phase 10.6.1: what earlier results were based on, so a changed profile or chat restriction is noticed (saved with the conversation).
+    results_basis: dict | None = None  # the restrictions the latest search or menu in this conversation ran under
+    last_search: dict | None = None  # what that search looked for (dish, cuisine, budget...), never its restriction filters
     title: str = "New conversation"
     restored: bool = False  # rebuilt from the database after a restart / cache eviction (its approval state is NEVER restored as actionable)
     restore_notice: str | None = None  # shown to the user when a preview/approval that was open before the restart has been invalidated
@@ -195,7 +198,9 @@ class ConversationStore:
         conv = Conversation(id=stored.id, user_id=user_id, created_at=now, last_used=now, title=stored.title, restored=True, turn_counter=stored.turn_counter,
                             explicit_budget=stored.explicit_budget, session_allergens=set(stored.session_allergens), request_diet=stored.request_diet,
                             seen_names=set(ctx.get("seen_names", [])), known_restaurant_ids=set(ctx.get("known_restaurant_ids", [])),
-                            known_order_ids={int(i) for i in ctx.get("known_order_ids", [])}, restored_rows=stored.messages)
+                            known_order_ids={int(i) for i in ctx.get("known_order_ids", [])}, restored_rows=stored.messages,
+                            results_basis=ctx.get("results_basis") if isinstance(ctx.get("results_basis"), dict) else None,
+                            last_search=ctx.get("last_search") if isinstance(ctx.get("last_search"), dict) else None)
         if stored.last_state in OPEN_APPROVAL_STATES:
             conv.state, conv.restore_notice = ApprovalState.APPROVAL_INVALIDATED, RESTORE_NOTICE
         self._items[conv.id] = conv

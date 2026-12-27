@@ -86,7 +86,14 @@ export function DishRow({ dish }: { dish: { dish_id: string; name: string; price
 
 export type ResultKind = 'alternative' | 'related'
 
-export function RestaurantCard({ r, kind, current }: { r: RestaurantResult; kind?: ResultKind; current?: (dishId: string, shownPrice: string) => { orderable?: boolean; warning?: string; note?: string; checking?: boolean } }) {
+/** "from ₹X" only when X is a price the card actually shows; a cheaper dish that is not shown is named as such (Phase 10.6.1). */
+function priceSummary(r: RestaurantResult): string {
+  const shown = r.matching_dishes.slice(0, 3).map((d) => Number(d.price))
+  const cheapest = Number(r.min_eligible_price)
+  return shown.length && cheapest < Math.min(...shown) ? `cheapest ${formatINR(r.min_eligible_price)} (not shown)` : `from ${formatINR(r.min_eligible_price)}`
+}
+
+export function RestaurantCard({ r, kind, current, historical }: { r: RestaurantResult; kind?: ResultKind; current?: (dishId: string, shownPrice: string) => { orderable?: boolean; warning?: string; note?: string; checking?: boolean }; historical?: boolean }) {
   return (
     <article className="rounded-xl border border-line bg-white p-3.5">
       <header className="flex items-start gap-3">
@@ -103,8 +110,10 @@ export function RestaurantCard({ r, kind, current }: { r: RestaurantResult; kind
         <Badge tone={r.orderable ? 'success' : 'warning'}>{r.orderable ? 'Open' : r.is_open ? 'Not in your city' : 'Closed'}</Badge>
       </header>
       <p className="mt-1.5 text-xs text-muted">{kind
-        ? `${kind === 'alternative' ? 'Alternative' : 'Related'} dishes here (not an exact match for your request), from ${formatINR(r.min_eligible_price)}`
-        : `${r.eligible_dish_count} dishes fit your preferences, from ${formatINR(r.min_eligible_price)}`}</p>
+        ? `${kind === 'alternative' ? 'Alternative' : 'Related'} dishes here (not an exact match for your request), ${priceSummary(r)}`
+        : historical
+          ? `${r.eligible_dish_count} dishes matched when this reply was made, ${priceSummary(r)}`
+          : `${r.eligible_dish_count} dishes fit your preferences, ${priceSummary(r)}`}</p>
       <ul className="mt-1 divide-y divide-line">{r.matching_dishes.slice(0, 3).map((d) => <DishRow key={d.dish_id} dish={{ ...d, ...current?.(d.dish_id, d.price) }} />)}</ul>
     </article>
   )
@@ -114,10 +123,11 @@ type Query = Record<string, string | number | boolean | string[] | null | undefi
 const SEARCH_KEYS = ['q', 'dish', 'city', 'cuisine', 'min_rating', 'max_dish_price', 'max_price_band', 'diet', 'exclude_allergens', 'max_eta_minutes', 'include_closed', 'sort', 'limit', 'offset']
 const MENU_KEYS = ['q', 'max_price', 'min_rating', 'min_spice', 'max_spice', 'diet', 'jain_only', 'exclude_allergens', 'include_incompatible', 'sort', 'limit', 'offset']
 
-export function FilterChips({ args }: { args: Record<string, unknown> }) {
+export function FilterChips({ args, caption }: { args: Record<string, unknown>; caption?: string }) {
   const chips = describeFilters(args)
   if (!chips.length) return null
-  return <ul aria-label="Filters applied" className="flex flex-wrap gap-1.5">{chips.map((c) => <li key={c}><Badge>{c}</Badge></li>)}</ul>
+  const list = <ul aria-label="Filters applied" className="flex flex-wrap gap-1.5">{chips.map((c) => <li key={c}><Badge>{c}</Badge></li>)}</ul>
+  return caption ? <div className="space-y-1"><p className="text-xs text-muted">{caption}</p>{list}</div> : list
 }
 
 export function pick(args: Record<string, unknown>, keys: string[]): Query {

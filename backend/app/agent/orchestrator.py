@@ -19,7 +19,7 @@ import anyio.to_thread
 from datetime import datetime, timezone
 
 from app.agent import confirmation_gate as gate
-from app.agent import cart_intent, grounding
+from app.agent import cart_intent, freshness, grounding
 from app.agent import constraints, prompts
 from app.agent.conversation import ApprovalState, Conversation, ProcessedTurn
 from app.agent.errors import AgentError, GenieUnavailable
@@ -28,7 +28,9 @@ from app.agent.runtime import GenieRuntime
 from app.agent.streaming import EventSink, chunk_text, now_iso
 from app.agent.tool_executor import McpConnection, McpTransportError, ToolExecutor, ToolOutcome, TurnState, error_payload
 from app.agent.tool_registry import McpToolMismatch, Registry, ToolKind
+from app.config import get_max_cart_item_quantity
 from app.services import search_diagnosis
+from app.services.restaurant_service import load_user
 
 logger = logging.getLogger("twiggy.agent")
 
@@ -134,7 +136,8 @@ class GenieTurn:
 
     def _context(self) -> dict:
         c = self.conv
-        return {"seen_names": c.seen_names, "known_restaurant_ids": c.known_restaurant_ids, "known_order_ids": c.known_order_ids}
+        return {"seen_names": c.seen_names, "known_restaurant_ids": c.known_restaurant_ids, "known_order_ids": c.known_order_ids,
+                **({"results_basis": c.results_basis} if c.results_basis is not None else {}), **({"last_search": c.last_search} if c.last_search is not None else {})}
 
     async def _persist_begin(self) -> None:
         """Save the user's message (as pending) and the restrictions stated so far BEFORE any tool runs. If this fails the turn is refused: nothing has happened yet."""
@@ -308,17 +311,20 @@ class GenieTurn:
         except (McpTransportError, McpToolMismatch):
             raise GenieUnavailable("The shopping tools are not available right now, so I can't help with ordering. Please try again shortly.") from None
         executor = self._executor(registry)
+        await self._begin_freshness()
+        system = prompts.SYSTEM_PROMPT + (freshness.notice(turn.basis_changes) if turn.basis_changes else "")  # guidance only: the checks below enforce it
         contents = [llm.user_content(text)]
         self._turn_contents = contents
         final: str | None = None
         rewritten = False
+        fresh_checked = False
         for _ in range(settings.max_llm_calls_per_turn):
             if turn.cancel_requested:
                 self.status = "cancelled"
                 final = "[The request was cancelled before an answer was produced.]"
                 break
             started = time.monotonic()
-            result, requests = await llm.generate(system_instruction=prompts.SYSTEM_PROMPT, contents=conv.history() + contents, tools=registry.declarations,
+            result, requests = await llm.generate(system_instruction=system, contents=conv.history() + contents, tools=registry.declarations,
                                                   max_output_tokens=settings.max_output_tokens, timeout_seconds=settings.llm_timeout_seconds)
             self.llm_ms += int((time.monotonic() - started) * 1000)
             self.llm_requests += requests
@@ -330,6 +336,30 @@ class GenieTurn:
                     logger.warning("blocked an unsupported success claim conv=%s turn=%s", conv.id[:8], turn.id)
                     final = constraints.SAFE_NO_CLAIM_TEXT
                     contents[-1] = llm.model_text_content(final)
+                # Phase 10.6.1: earlier results are history. A dish no longer eligible is never presented or offered, and a request that needs fresh
+                # results gets them: the model is told once; if it still answers from history, the system searches again itself and answers from the data.
+                check = await self._freshness_check(final, text, corrected=fresh_checked)
+                if check.correction is not None:
+                    fresh_checked = True
+                    turn.metrics["freshness_corrections"] = turn.metrics.get("freshness_corrections", 0) + 1
+                    contents.append(llm.user_content(check.correction))
+                    continue
+                if check.rerun:
+                    final = await self._refreshed_reply(executor, text, asked=check.asked)
+                    contents[-1] = llm.model_text_content(final)
+                    final = self._with_explanation(final)
+                    contents[-1] = llm.model_text_content(final)
+                    self._say(final)
+                    break
+                if check.text != final:
+                    final = check.text or FALLBACK_EMPTY
+                    contents[-1] = llm.model_text_content(final)
+                final = freshness.without_misattributed(final, freshness.restrictions(turn.profile, conv)) or final
+                priced = await self._supported_prices(final, text)
+                if priced != final:  # a price no named dish has was corrected from the data, or (several possible prices) its sentence left out
+                    turn.metrics["price_corrections"] = turn.metrics.get("price_corrections", 0) + 1
+                    final = priced or FALLBACK_EMPTY
+                contents[-1] = llm.model_text_content(final)
                 bad = grounding.ungrounded(final, await grounding.get_index(rt), conv.seen_names, text)
                 cause = grounding.invents_a_cause(final, turn.search_log, [t["name"] for t in turn.metrics["tools"]], diagnosed=turn.empty_primary is not None and turn.empty_primary["diagnosis"].get("cause") in grounding.GROUNDED_CAUSES)
                 if bad or cause:
@@ -369,7 +399,10 @@ class GenieTurn:
         ts = now_iso()
         conv.note("user", text, turn.id, ts)
         conv.note("assistant", final or "", turn.id, ts)
+        if turn.results_basis is not None:
+            conv.results_basis = turn.results_basis  # the results shown from now on were produced under these restrictions
         self._remember_shown(final or "")
+        await self._validate_offer()
 
     def _remember_shown(self, reply: str) -> None:
         """What "the second one", "it" and a "yes" will refer to in the NEXT message: the dishes this reply showed (in the order it named them), and an offer
@@ -383,12 +416,134 @@ class GenieTurn:
         conv.offer = {**offer, "turn": self.turn.number} if offer else None
 
     def _with_explanation(self, model_text: str) -> str:
-        """After an empty exact search for a dish, the reason (decided from the data, never by the model) and the alternatives notice come FIRST in the reply, then the model's own text."""
+        """After an empty exact search for a dish, the reason (decided from the data, never by the model) and the alternatives notice come FIRST in the reply, then the model's own text.
+        Phase 10.6.1: the model's own sentences that explain the restriction again (possibly naming the wrong source) are left out: the system's explanation says it once."""
         empty = self.turn.empty_primary
         if empty is None:
             return model_text
         lead = search_diagnosis.lead_text(empty["diagnosis"], related_total=empty.get("related_total"), related_term=empty.get("related_term"), city=empty.get("city"))
+        if lead and model_text:
+            model_text = freshness.without_restated(model_text)
         return f"{lead}\n\n{model_text}" if lead and model_text else (lead or model_text)
+
+    # ------------------------------------------------------------------------------------------------ freshness (Phase 10.6.1)
+    async def _load_profile(self) -> dict | None:
+        factory = self.rt.get_session_factory()
+        user_id = self.conv.user_id
+
+        def work():
+            with factory() as db:
+                user = load_user(db, user_id)
+                out = {"diet": user.diet, "allergens": sorted(user.allergens or []), "city": user.city}
+                db.rollback()
+                return out
+
+        try:
+            return await anyio.to_thread.run_sync(work)
+        except Exception as exc:  # noqa: BLE001 - without the profile nothing earlier can be confirmed as eligible; the checks then fail safe
+            logger.warning("could not read the profile for the freshness check conv=%s error=%s", self.conv.id[:8], type(exc).__name__)
+            return None
+
+    async def _begin_freshness(self) -> None:
+        """Read the stored profile once and compare today's restrictions with the ones the conversation's earlier results were produced under."""
+        conv, turn = self.conv, self.turn
+        turn.profile = await self._load_profile()
+        if turn.profile is None:
+            return
+        if conv.results_basis is not None:
+            turn.basis_changes = freshness.changes(conv.results_basis, freshness.basis(turn.profile, conv))
+        elif conv.restored and conv.seen_names:
+            turn.basis_changes = [freshness.UNKNOWN]  # a chat saved before this check: its earlier results cannot be confirmed as current
+
+    async def _evaluate(self, mentions: list) -> list:
+        rs, factory = freshness.restrictions(self.turn.profile, self.conv), self.rt.get_session_factory()
+
+        def work():
+            with factory() as db:
+                return freshness.evaluate(db, rs, mentions)
+
+        try:
+            return await anyio.to_thread.run_sync(work)
+        except Exception as exc:  # noqa: BLE001 - fail safe: a dish whose eligibility cannot be read now is never presented or offered as current
+            logger.warning("could not check earlier dishes conv=%s error=%s", self.conv.id[:8], type(exc).__name__)
+            return [{"kind": "unverified"} for _ in mentions]
+
+    async def _freshness_check(self, final: str, text: str, *, corrected: bool) -> freshness.Check:
+        conv, turn = self.conv, self.turn
+        history = freshness.is_history_question(text)
+        asked = freshness.asks_fresh_search(text)
+        repeat = freshness.repeats(text, conv.last_search)
+        mentions = [m for m in freshness.dish_mentions(final, await grounding.get_index(self.rt)) if m.name.lower() not in turn.fresh_names]
+        stale = []
+        if mentions:
+            stale = [(m, v) for m, v in zip(mentions, await self._evaluate(mentions)) if v is not None]
+        if history:  # "what did you recommend earlier?": history may be told, labelled as history, and never offered again
+            offered = [(m, v) for m, v in stale if m.offer]
+            out = freshness.without(final, offered) if offered else final
+            return freshness.Check(f"{out}\n\n{freshness.history_note(stale)}".strip() if stale else out)
+        shown = [(m, v) for m, v in stale if m.presented]
+        need_search = not turn.searched and (asked or (bool(turn.basis_changes) and repeat) or bool(shown))
+        if (need_search or shown) and not corrected:
+            why = (["the user asked for a fresh search"] if asked else []) + ([freshness.changed_text(turn.basis_changes)] if turn.basis_changes else [])
+            why += ["some dishes in your reply no longer fit"] if shown else []
+            return freshness.Check(final, correction=freshness.correction(need_search=need_search, why=why, stale=shown))
+        if need_search and conv.last_search and (asked or repeat):
+            if freshness.same_request(text, conv.last_search, city=(turn.profile or {}).get("city")):
+                return freshness.Check(final, rerun=True, asked=asked)  # the same request again: the system runs it, with today's restrictions
+            if asked:  # a NEW search was asked for and the model did not run it: earlier results are never passed off as its answer
+                return freshness.Check(freshness.UNAVAILABLE_TEXT)
+        if shown:
+            out = freshness.without(final, shown)
+            return freshness.Check(f"{out}\n\n{freshness.removed_note(shown)}".strip())
+        return freshness.Check(final)
+
+    async def _supported_prices(self, final: str, text: str) -> str:
+        """Every price the reply quotes for a named dish is checked against the data (Phase 10.6.1); see freshness.with_supported_prices."""
+        if not freshness._PRICE.search(final):
+            return final
+        mentions = freshness.dish_mentions(final, await grounding.get_index(self.rt))
+        if not mentions:
+            return final
+        factory = self.rt.get_session_factory()
+
+        def work():
+            with factory() as db:
+                return freshness.dish_prices(db, mentions)
+
+        try:
+            prices = await anyio.to_thread.run_sync(work)
+        except Exception:  # noqa: BLE001 - a failed lookup leaves the reply as it is (the cards show the real prices)
+            return final
+        return freshness.with_supported_prices(final, mentions, prices, text, max_quantity=get_max_cart_item_quantity())
+
+    async def _refreshed_reply(self, executor: ToolExecutor, text: str, *, asked: bool) -> str:
+        """The model kept answering from earlier results: run the conversation's last search again, now, through the ordinary executor (every current limit
+        applies, the cards and the trace show it like any search), and answer from what it returned."""
+        conv = self.conv
+        args = freshness.rerun_args(conv.last_search or {}, text, conv.explicit_budget)
+        outcome = await executor.execute(LlmFunctionCall(name="search_restaurants", args=args, id=f"fresh-{self.turn.id}"), initiated_by="fallback")
+        if not outcome.ok:
+            return freshness.UNAVAILABLE_TEXT
+        return freshness.render_refreshed(self.turn.search_log, asked=asked)
+
+    async def _validate_offer(self) -> None:
+        """An offer to add a dish is only remembered if that dish is eligible NOW (a "yes" must never add something the user can no longer have)."""
+        conv = self.conv
+        ids = (conv.offer or {}).get("dish_ids") or []
+        if not ids:
+            return
+        rs, factory = freshness.restrictions(self.turn.profile, conv), self.rt.get_session_factory()
+
+        def work():
+            with factory() as db:
+                return freshness.evaluate_ids(db, rs, ids)
+
+        try:
+            verdicts = await anyio.to_thread.run_sync(work)
+        except Exception:  # noqa: BLE001 - when it cannot be checked, the offer is not remembered (a "yes" then gets a question, never an add)
+            verdicts = {i: {"kind": "unverified"} for i in ids}
+        if any(v is not None for v in verdicts.values()):
+            conv.offer = None
 
     @staticmethod
     def _ends_with_model_text(contents: list, llm) -> bool:

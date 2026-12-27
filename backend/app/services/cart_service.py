@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_max_cart_item_quantity
 from app.guardrails import check_allergens, check_dish
+from app.guardrails.dietary import check_diet
 from app.models import Cart, CartItem, Conversation, Dish, Restaurant, User
 from app.schemas.cart import BudgetInfo, CartIssue, CartLine, CartRestaurant, CartView
 from app.services import eta_service, pricing_service
@@ -181,13 +182,27 @@ def _mutate(db: Session, user_id: int, operation) -> CartView:
         raise
 
 
-def conversation_allergens(db: Session, user_id: int, conversation_id: str) -> list[str]:
-    """Phase 10.5.3: the allergies the user stated in ONE of their own Genie conversations, read on the server (never taken from the client).
-    An unknown conversation and another user's are the same error, so ids cannot be probed."""
+def conversation_restrictions(db: Session, user_id: int, conversation_id: str) -> tuple[list[str], str | None]:
+    """Phase 10.5.3 / 10.6.1: the allergies the user stated in ONE of their own Genie conversations, and the diet they asked for there ("Jain only"),
+    read on the server (never taken from the client). An unknown conversation and another user's are the same error, so ids cannot be probed."""
     row = db.get(Conversation, conversation_id) if isinstance(conversation_id, str) and conversation_id else None
     if row is None or row.user_id != user_id:
         raise CommerceError(ErrorCode.CONVERSATION_NOT_FOUND, "That conversation was not found.")
-    return sorted({str(a) for a in (row.session_allergens or []) if a})
+    return sorted({str(a) for a in (row.session_allergens or []) if a}), (row.request_diet or None)
+
+
+def conversation_allergens(db: Session, user_id: int, conversation_id: str) -> list[str]:
+    return conversation_restrictions(db, user_id, conversation_id)[0]
+
+
+CHAT_DIET_WORDS = {"veg": "vegetarian", "jain": "Jain", "eggetarian": "eggetarian"}
+
+
+def chat_diet_reason(diet: str | None, dish) -> str | None:
+    """None when the dish fits the diet asked for in the chat (or none was asked for); otherwise the user-facing reason (fail safe on unreadable data)."""
+    if diet is None or check_diet(diet, dish.veg_type, dish.jain_friendly).ok:
+        return None
+    return f"{dish.name} does not fit the {CHAT_DIET_WORDS.get(diet, diet)} diet you asked for in this chat."
 
 
 def add_item(db: Session, user_id: int, dish_id: str, quantity: int, *, conversation_id: str | None = None) -> CartView:
@@ -198,12 +213,15 @@ def add_item(db: Session, user_id: int, dish_id: str, quantity: int, *, conversa
         dish, restaurant = _load_dish(db, dish_id)
         _require_orderable(user, dish, restaurant)
         if conversation_id is not None:
-            stated = conversation_allergens(db, user.id, conversation_id)
+            stated, diet = conversation_restrictions(db, user.id, conversation_id)
             check = check_allergens(stated, dish.allergens) if stated else None
             if check is not None and not check.ok:
                 conflicts = list(check.conflicts) or ["unknown"]
                 raise CommerceError(ErrorCode.ALLERGEN_VIOLATION, f"{dish.name} contains {', '.join(conflicts)}, which you said to avoid in this chat.",
                                     {"dish_id": dish.id, "dish_name": dish.name, "conflicting_allergens": conflicts, "source": "conversation"})
+            reason = chat_diet_reason(diet, dish)  # Phase 10.6.1: "Jain only" in the chat binds the chat's Add buttons too
+            if reason is not None:
+                raise CommerceError(ErrorCode.DIET_VIOLATION, reason, {"dish_id": dish.id, "dish_name": dish.name, "diet": diet, "source": "conversation"})
         items = _items(db, cart)
         _require_same_restaurant(db, cart, items, restaurant)
         cart = _ensure_cart(db, user, cart)

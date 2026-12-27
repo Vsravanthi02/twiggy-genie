@@ -46,7 +46,7 @@ def search_restaurants(
 def dish_status(
     ids: str = Query(..., max_length=1000, description="Comma-separated dish ids (at most 40)"),
     exclude_allergens: list[str] | None = Query(None, description="Added to your stored allergens"),
-    conversation_id: str | None = Query(None, min_length=1, max_length=64, description="Your own Genie conversation: its stated allergies are applied too"),
+    conversation_id: str | None = Query(None, min_length=1, max_length=64, description="Your own Genie conversation: its stated allergies and diet are applied too"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:

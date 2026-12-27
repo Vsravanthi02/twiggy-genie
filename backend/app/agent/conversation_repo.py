@@ -176,7 +176,7 @@ class ConversationRepo:
         conv.explicit_budget = restrictions.get("explicit_budget")
         conv.session_allergens = sorted(restrictions.get("session_allergens") or [])
         conv.request_diet = restrictions.get("request_diet")
-        conv.context = {k: sorted(v)[:MAX_CONTEXT_ITEMS] for k, v in context.items()}
+        conv.context = {k: (dict(v) if isinstance(v, dict) else sorted(v)[:MAX_CONTEXT_ITEMS]) for k, v in context.items()}  # Phase 10.6.1: small dicts (results basis) as they are
 
 
 def digest(name: str, payload: Any, limit: int = 700) -> str:

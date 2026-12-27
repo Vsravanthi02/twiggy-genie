@@ -56,7 +56,6 @@ def related_terms(dish: str | None) -> list[str]:
 def diagnose(db: Session, user, *, dish: str, city: str, session_allergens: set[str], request_diet: str | None, max_price) -> dict:
     """The deterministic cause for an empty search for `dish`. Facts only: {"cause", "requested", ...}; the sentence is rendered by `lead_text`."""
     stored_allergens = set(user.allergens or [])
-    session_only = set(session_allergens) - stored_allergens
     allergens = sorted(stored_allergens | set(session_allergens))
     out: dict = {"cause": "unknown", "requested": dish}
     clause = name_contains_all(Dish.name, dish)
@@ -84,27 +83,33 @@ def diagnose(db: Session, user, *, dish: str, city: str, session_allergens: set[
     # 3. diet and allergens, for the dishes that DO exist here and are open
     allowed = []
     diet_conflicts: set[str] = set()
+    diet_sources: set[str] = set()  # which diet each blocked dish failed: the stored profile's, the one asked for in this chat, or both
     allergen_conflicts: set[str] = set()
     for d, r in opened:
-        diet_ok = check_dish(user.diet, [], d).ok and (not request_diet or check_diet(request_diet, d.veg_type, d.jain_friendly).ok)
+        profile_diet_ok = check_dish(user.diet, [], d).ok
+        chat_diet_ok = not request_diet or check_diet(request_diet, d.veg_type, d.jain_friendly).ok
         allergen = check_allergens(allergens, d.allergens)
-        if diet_ok and allergen.ok:
+        if profile_diet_ok and chat_diet_ok and allergen.ok:
             allowed.append((d, r))
             continue
-        if not diet_ok:
+        if not (profile_diet_ok and chat_diet_ok):
             diet_conflicts.add(d.veg_type)
+            diet_sources |= ({"profile"} if not profile_diet_ok else set()) | ({"chat"} if not chat_diet_ok else set())
         if not allergen.ok:
             allergen_conflicts.update(allergen.conflicts)
     if not allowed:
         out["cause"] = "restriction"
         if diet_conflicts:
-            strict = request_diet if request_diet and not check_diet(request_diet, "nonveg", False).ok else user.diet
-            out["diet"] = strict
-            out["diet_source"] = "chat" if strict == request_diet and strict != user.diet else "profile"
+            # Phase 10.6.1: say where each rule comes from (profile, this chat, or both). Only a diet the USER asked for counts as "this chat".
+            out["diet"] = request_diet if "chat" in diet_sources else user.diet
+            out["diet_source"] = "both" if diet_sources == {"profile", "chat"} else next(iter(diet_sources))
+            out["profile_diet"], out["chat_diet"] = user.diet, request_diet
             out["veg_types"] = sorted(diet_conflicts)
         if allergen_conflicts:
             out["allergens"] = sorted(allergen_conflicts)
-            out["allergen_source"] = "chat" if allergen_conflicts <= session_only else "profile"
+            out["allergen_sources"] = allergen_sources(allergen_conflicts, stored_allergens, set(session_allergens))
+            kinds = set(out["allergen_sources"].values())
+            out["allergen_source"] = kinds.pop() if len(kinds) == 1 else "mixed"
         if not diet_conflicts and not allergen_conflicts:  # a dish whose data could not be verified is blocked too; do not pretend to know which rule
             out["cause"] = "unknown"
         return out
@@ -120,6 +125,43 @@ def diagnose(db: Session, user, *, dish: str, city: str, session_allergens: set[
     return out  # matching dishes pass every stage: some other filter (rating, ETA, restaurant name) removed them; nothing to blame
 
 
+SOURCE_PHRASE = {"chat": "you told me in this chat to avoid", "profile": "your profile asks me to avoid", "both": "both your profile and this chat ask me to avoid"}
+VEG_TYPE_WORDS = {"nonveg": "non-vegetarian", "egg": "egg-based", "veg": "vegetarian"}
+
+
+def allergen_sources(conflicts, profile: set[str], chat: set[str]) -> dict[str, str]:
+    """Phase 10.6.1: where each conflicting allergen comes from: "profile", "chat" (stated in this conversation) or "both"."""
+    out = {}
+    for a in sorted(conflicts):
+        in_profile, in_chat = a in profile, a in chat
+        out[a] = "both" if in_profile and in_chat else "chat" if in_chat else "profile"
+    return out
+
+
+def allergen_clause(sources: dict[str, str], subject: str = "it") -> str:
+    """ "it lists egg, which you told me in this chat to avoid, and peanut, which your profile asks me to avoid" (each allergen named once, with its real source)."""
+    groups: dict[str, list[str]] = {}
+    for allergen, source in sources.items():
+        groups.setdefault(source if source in SOURCE_PHRASE else "profile", []).append(allergen)
+    parts = [f"{_join([allergen_word(a) for a in groups[s]])}, which {SOURCE_PHRASE[s]}" for s in ("chat", "profile", "both") if s in groups]
+    return f"{subject} lists " + ", and ".join(parts)
+
+
+def diet_clause(diag: dict, subject: str = "it") -> str:
+    """ "it is egg-based, which does not fit the vegetarian preference from your profile" (or "from this chat", or both, each with its own diet)."""
+    kinds = _join([VEG_TYPE_WORDS.get(v, v) for v in diag.get("veg_types", [])])
+    source, word = diag.get("diet_source"), (lambda d: DIET_WORDS.get(d, d))
+    if source == "both":
+        chat, profile = diag.get("chat_diet"), diag.get("profile_diet")
+        if chat and profile and chat != profile:
+            return f"{subject} is {kinds}, which does not fit the {word(chat)} preference from this chat or the {word(profile)} preference from your profile"
+        return f"{subject} is {kinds}, which does not fit the {word(diag['diet'])} preference from your profile and this chat"
+    who = "this chat" if source == "chat" else "your profile"
+    if diag.get("diet") == "jain" and set(diag.get("veg_types", [])) == {"veg"}:  # vegetarian, but not marked Jain-friendly
+        return f"{subject} is not marked Jain-friendly, which the Jain preference from {who} requires"
+    return f"{subject} is {kinds}, which does not fit the {word(diag['diet'])} preference from {who}"
+
+
 def lead_text(diag: dict, *, related_total: int | None, related_term: str | None, city: str | None) -> str | None:
     """The explanation shown BEFORE any alternative, rendered from the facts above (never from model text). None when there is nothing grounded to say."""
     cause, req = diag.get("cause"), diag.get("requested", "that dish")
@@ -127,12 +169,10 @@ def lead_text(diag: dict, *, related_total: int | None, related_term: str | None
     if cause == "restriction":
         reasons = []
         if diag.get("allergens"):
-            who = "you told me in this chat to avoid" if diag.get("allergen_source") == "chat" else "your profile asks me to avoid"
-            reasons.append(f"it lists {_join([allergen_word(a) for a in diag['allergens']])}, which {who}")
+            sources = diag.get("allergen_sources") or {a: ("chat" if diag.get("allergen_source") == "chat" else "profile") for a in diag["allergens"]}
+            reasons.append(allergen_clause(sources))
         if diag.get("diet"):
-            who = "this chat" if diag.get("diet_source") == "chat" else "your profile"
-            kinds = _join([{"nonveg": "non-vegetarian", "egg": "egg-based", "veg": "vegetarian"}.get(v, v) for v in diag.get("veg_types", [])])
-            reasons.append(f"it is {kinds}, which does not fit the {DIET_WORDS.get(diag['diet'], diag['diet'])} preference from {who}")
+            reasons.append(diet_clause(diag))
         head = f"I won't recommend {quoted}: " + " and ".join(reasons) + "." if reasons else f"I couldn't find {quoted} that fits your saved restrictions."
         if diag.get("allergens"):
             head += " " + DISCLAIMER
